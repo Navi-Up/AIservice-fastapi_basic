@@ -135,13 +135,13 @@ templates = Jinja2Templates(directory="templates")
 #     templates.env.filters["won"] = format_won  로 등록하면
 #     {{ p.price|won }}  →  format_won(p.price) 결과가 출력됩니다.
 # ---------------------------------------------------------------------
-LOW_STOCK = 10   # 이 수량 미만이면 "부족"
+LOW_STOCK = 10  # 이 수량 미만이면 "부족"
 
 
 def format_won(value: int) -> str:
     # TODO 3-1: 1500 → "1,500원"
     #   f-string의 천 단위 콤마 서식 :,  →  f"{value:,}원"
-    pass
+    return f"{value:,}원"
 
 
 def stock_status(stock: int) -> str:
@@ -149,7 +149,11 @@ def stock_status(stock: int) -> str:
     #   stock <= 0          → "품절"
     #   stock < LOW_STOCK   → "부족"
     #   그 외               → "정상"
-    pass
+    if stock <= 0:
+        return "품절"
+    if stock < LOW_STOCK:
+        return "부족"
+    return "정상"
 
 
 # 템플릿에서 {{ p.price|won }}, {{ p.stock|stock_status }} 로 사용 (완성본 제공)
