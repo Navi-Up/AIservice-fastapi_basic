@@ -1,5 +1,5 @@
 # =====================================================================
-#  [7.1 실습 03] 데이터 입력 — 두 번째 방안: sessionmaker  
+#  [7.1 실습 03] 데이터 입력 — 두 번째 방안: sessionmaker
 # =====================================================================
 #  🎯 목표
 #    - sessionmaker로 세션 "공장(factory)" SessionLocal을 만든다.
@@ -22,8 +22,9 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 app = FastAPI()
 
-DATABASE_URL = ""    # TODO 1-1
+DATABASE_URL = "mysql+pymysql://root:1234@localhost:3306/fastapi_db"  # TODO 1-1
 # TODO 1-2: engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL)
 
 # ---------------------------------------------------------------------
 # STEP 1. 세션 공장
@@ -32,13 +33,33 @@ DATABASE_URL = ""    # TODO 1-1
 #   autocommit=False : 직접 commit() 해야 저장 (SQLAlchemy 2.0은 False만 가능)
 #   autoflush=False  : 쿼리 전에 자동 flush 하지 않음
 #   bind=engine      : 사용할 DB 엔진
-
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 # ---------------------------------------------------------------------
 # STEP 2. Base / User / UserCreate / create_all  (실습 02와 동일)
 # ---------------------------------------------------------------------
 # TODO 2
+Base = declarative_base()
 
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(50), unique=True, index=True)
+    email = Column(String(50), unique=True, index=True)
+
+
+class UserCreate(BaseModel):
+    username: str
+    email: str
+
+
+class UserCreate(BaseModel):
+    username: str
+    email: str
+
+
+Base.metadata.create_all(bind=engine)
 
 # ---------------------------------------------------------------------
 # STEP 3. 입력 API — 세션을 직접 만들고 닫기
@@ -48,6 +69,19 @@ DATABASE_URL = ""    # TODO 1-1
 #   ② db_user = User(...) → db.add → db.commit → db.refresh
 #   ③ db.close()            ← 직접 닫기
 #   ④ {"id": ..., "username": ..., "email": ...} 반환
+
+
+@app.post("/users/")
+def create_user(user: UserCreate):
+    db = SessionLocal()
+    try:
+        db_user = User(username=user.username, email=user.email)
+        db.add(db_user)
+        db.commit()
+        db.refresh(db_user)
+        return {"id": db_user.id, "username": db_user.username, "email": db_user.email}
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------
