@@ -392,43 +392,48 @@ def delete_product(product_id: int) -> None:
 @app.post("/api/products", response_model=ProductOut, status_code=201)
 def api_create_product(body: ProductCreate):
     # TODO 7-1: new_id = create_product(body) → db_get_product(new_id) 반환
-    pass
+    new_id = create_product(body)
+    return db_get_product(new_id)
 
 
 @app.get("/api/products", response_model=List[ProductOut])
 def api_get_products(q: str = ""):
     # TODO 7-2: db_get_products(q) 반환
-    pass
+    return db_get_products(q)
 
 
 @app.get("/api/products/{product_id}", response_model=ProductOut)
 def api_get_product(product_id: int):
     # TODO 7-3: get_product_or_404(product_id) 반환
-    pass
+    return get_product_or_404(product_id)
 
 
 @app.put("/api/products/{product_id}/price", response_model=ProductOut)
 def api_change_price(product_id: int, body: PriceUpdate):
     # TODO 7-4: change_price(...) → db_get_product(product_id) 반환
-    pass
+    change_price(product_id, body.price)
+    return db_get_product(product_id)
 
 
 @app.post("/api/products/{product_id}/stock-in", response_model=ProductOut)
 def api_stock_in(product_id: int, body: StockChange):
     # TODO 7-5: stock_in(...) → db_get_product(product_id) 반환
-    pass
+    stock_in(product_id, body.quantity)
+    return db_get_product(product_id)
 
 
 @app.post("/api/products/{product_id}/stock-out", response_model=ProductOut)
 def api_stock_out(product_id: int, body: StockChange):
     # TODO 7-6: stock_out(...) → db_get_product(product_id) 반환
-    pass
+    stock_out(product_id, body.quantity)
+    return db_get_product(product_id)
 
 
 @app.delete("/api/products/{product_id}")
 def api_delete_product(product_id: int):
     # TODO 7-7: delete_product(...) → {"message": "상품이 삭제되었습니다."}
-    pass
+    delete_product(product_id)
+    return {"message": "상품이 삭제되었습니다."}
 
 
 # =====================================================================
