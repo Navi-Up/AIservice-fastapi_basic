@@ -167,7 +167,7 @@ templates.env.filters["stock_status"] = stock_status
 # TODO 4-0: 상품 코드 정규식 — 영문 대문자 2자 + 하이픈 + 숫자 4자리 (예: KB-0001)
 #   [A-Z]{2} : 대문자 2개    -  : 하이픈 그대로    \d{4} : 숫자 4개
 #   ^ 시작, $ 끝을 꼭 붙이세요. 하이픈(-) 빠뜨리지 않기!
-CODE_PATTERN = r""
+CODE_PATTERN = r"^[A-Z]{2}-\d{4}$"
 
 
 class ProductCreate(BaseModel):
@@ -177,22 +177,31 @@ class ProductCreate(BaseModel):
     #   price : int, 필수, 0 ~ 10,000,000              Field(..., ge=0, le=10_000_000)
     #   stock : int, 선택(기본값 0), 0 ~ 100,000        Field(0, ge=0, le=100_000)
     #           ※ Field의 첫 번째 값이 ... 이면 필수, 0 이면 기본값 0
-    pass
+    code: str = Field(..., pattern=CODE_PATTERN)
+    name: str = Field(..., min_length=1, max_length=100)
+    price: int = Field(..., ge=0, le=10_000_000)
+    stock: int = Field(0, ge=0, le=100_000)
 
 
 class ProductOut(BaseModel):
     # TODO 4-2: 응답 모델 — id, code, name, price, stock (int/str), created_at, updated_at (datetime)
-    pass
+    id: int
+    code: str
+    name: str
+    price: int
+    stock: int
+    created_at: datetime
+    updated_at: datetime
 
 
 class PriceUpdate(BaseModel):
     # TODO 4-3: price — int, 필수, 0 ~ 10,000,000
-    pass
+    price: int = Field(..., ge=0, le=10_000_000)
 
 
 class StockChange(BaseModel):
     # TODO 4-4: quantity — int, 필수, 1 ~ 10,000   (입고·출고 공통)
-    pass
+    quantity: int = Field(..., ge=1, le=10_000)
 
 
 # ---------------------------------------------------------------------
