@@ -222,7 +222,15 @@ SELECT_COLUMNS = "id, code, name, price, stock, created_at, updated_at"
 def db_create_product(code: str, name: str, price: int, stock: int) -> int:
     # TODO 5-1: INSERT INTO product (code, name, price, stock) VALUES (%s, %s, %s, %s)
     #   cur.lastrowid 저장 → commit → id 반환
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO product (code, name, price, stock) VALUES (%s, %s, %s, %s)",
+                (code, name, price, stock),
+            )
+            new_id = cur.lastrowid
+        conn.commit()
+    return new_id
 
 
 def db_get_products(keyword: str = "") -> list:
@@ -231,24 +239,48 @@ def db_get_products(keyword: str = "") -> list:
     #   SELECT ... FROM product WHERE name LIKE %s OR code LIKE %s ORDER BY id DESC
     #   값 튜플 : (like, like)   → cur.fetchall() 반환
     #   ⚠️ "%" 기호를 SQL 문자열에 직접 넣지 말고, 값(like)에 붙여서 %s로 전달!
-    pass
+    like = f"%{keyword}%"
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {SELECT_COLUMNS} FROM product "
+                "WHERE name LIKE %s OR code LIKE %s ORDER BY id DESC",
+                (like, like),
+            )
+            return cur.fetchall()
 
 
 def db_get_product(product_id: int):
     # TODO 5-3: SELECT ... WHERE id = %s → cur.fetchone() 반환 (없으면 None)
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {SELECT_COLUMNS} FROM product WHERE id = %s", (product_id,)
+            )
+            return cur.fetchone()
 
 
 def db_update_price(product_id: int, price: int) -> None:
     # TODO 5-4: UPDATE product SET price = %s WHERE id = %s → commit
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE product SET price = %s WHERE id = %s", (price, product_id)
+            )
+        conn.commit()
 
 
 def db_increase_stock(product_id: int, quantity: int) -> None:
     # TODO 5-5: 입고 — 현재 값에 더하기
     #   UPDATE product SET stock = stock + %s WHERE id = %s → commit
     #   ※ 파이썬에서 재고를 읽어 더한 뒤 저장하지 말고, SQL 안에서 계산합니다.
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE product SET stock = stock + %s WHERE id = %s",
+                (quantity, product_id),
+            )
+        conn.commit()
 
 
 def db_decrease_stock(product_id: int, quantity: int) -> int:
@@ -257,12 +289,23 @@ def db_decrease_stock(product_id: int, quantity: int) -> int:
     #   값 튜플 : (quantity, product_id, quantity)
     #   count = cur.rowcount   ← 실제로 바뀐 행 수 (재고 부족이면 조건 불만족 → 0)
     #   commit → count 반환
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE product SET stock = stock - %s WHERE id = %s AND stock >= %s",
+                (quantity, product_id, quantity),
+            )
+            count = cur.rowcount
+        conn.commit()
+    return count
 
 
 def db_delete_product(product_id: int) -> None:
     # TODO 5-7: DELETE FROM product WHERE id = %s → commit
-    pass
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM product WHERE id = %s", (product_id,))
+        conn.commit()
 
 
 # ---------------------------------------------------------------------
