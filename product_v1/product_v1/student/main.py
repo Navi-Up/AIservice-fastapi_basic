@@ -478,13 +478,17 @@ def page_index(request: Request, q: str = "", msg: str = ""):
     # TODO 8-1: 상품 목록 화면
     #   templates.TemplateResponse(request, "index.html",
     #       {"products": db_get_products(q), "q": q, "msg": MESSAGES.get(msg, "")})
-    pass
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {"products": db_get_products(q), "q": q, "msg": MESSAGES.get(msg, "")},
+    )
 
 
 @app.get("/products/new")
 def page_new_form(request: Request):
     # TODO 8-2: 상품 등록 폼 — new.html, {"error": "", "form": {}}
-    pass
+    return templates.TemplateResponse(request, "new.html", {"error": "", "form": {}})
 
 
 @app.post("/products/new")
@@ -501,20 +505,49 @@ def page_create(
     #   ③ except ValidationError as e → new.html, error=validation_message(e), status_code=400
     #   ④ except HTTPException as e   → new.html, error=e.detail, status_code=e.status_code (409)
     #   ⑤ 성공: RedirectResponse("/?msg=created", status_code=303)
-    pass
+    form = {"code": code, "name": name, "price": price, "stock": stock}
+    try:
+        create_product(ProductCreate(code=code, name=name, price=price, stock=stock))
+    except ValidationError as e:
+        return templates.TemplateResponse(
+            request,
+            "new.html",
+            {"error": validation_message(e), "form": form},
+            status_code=400,
+        )
+    except HTTPException as e:
+        return templates.TemplateResponse(
+            request,
+            "new.html",
+            {"error": e.detail, "form": form},
+            status_code=e.status_code,
+        )
+    return RedirectResponse("/?msg=created", status_code=303)
 
 
-def render_detail(request: Request, product_id: int, msg: str = "", error: str = "", status_code: int = 200):
+def render_detail(
+    request: Request,
+    product_id: int,
+    msg: str = "",
+    error: str = "",
+    status_code: int = 200,
+):
     # TODO 8-4: 상품 상세 화면 공통 함수
     #   ① product = get_product_or_404(product_id)
     #   ② detail.html, {"product": product, "msg": msg, "error": error}, status_code=status_code
-    pass
+    product = get_product_or_404(product_id)
+    return templates.TemplateResponse(
+        request,
+        "detail.html",
+        {"product": product, "msg": msg, "error": error},
+        status_code=status_code,
+    )
 
 
 @app.get("/products/{product_id}")
 def page_detail(request: Request, product_id: int, msg: str = ""):
     # TODO 8-5: render_detail(request, product_id, msg=MESSAGES.get(msg, "")) 반환
-    pass
+    return render_detail(request, product_id, msg=MESSAGES.get(msg, ""))
 
 
 @app.post("/products/{product_id}/price")
@@ -525,7 +558,20 @@ def page_change_price(request: Request, product_id: int, price: str = Form(...))
     #   ③ except HTTPException as e:
     #        404면 그대로 raise / 아니면 render_detail(..., error=e.detail, status_code=e.status_code)
     #   ④ 성공: RedirectResponse(f"/products/{product_id}?msg=price", status_code=303)
-    pass
+    try:
+        body = PriceUpdate(price=price)
+        change_price(product_id, body.price)
+    except ValidationError as e:
+        return render_detail(
+            request, product_id, error=validation_message(e), status_code=400
+        )
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise
+        return render_detail(
+            request, product_id, error=e.detail, status_code=e.status_code
+        )
+    return RedirectResponse(f"/products/{product_id}?msg=price", status_code=303)
 
 
 # ✅ 예시 (완성본 제공) — 입고 처리
@@ -537,7 +583,9 @@ def page_stock_in(request: Request, product_id: int, quantity: str = Form(...)):
         body = StockChange(quantity=quantity)
         stock_in(product_id, body.quantity)
     except ValidationError as e:
-        return render_detail(request, product_id, error=validation_message(e), status_code=400)
+        return render_detail(
+            request, product_id, error=validation_message(e), status_code=400
+        )
     return RedirectResponse(f"/products/{product_id}?msg=stock_in", status_code=303)
 
 
@@ -548,7 +596,20 @@ def page_stock_out(request: Request, product_id: int, quantity: str = Form(...))
     #   ② except ValidationError → 8-6의 ②와 동일
     #   ③ except HTTPException  → 8-6의 ③과 동일
     #   ④ 성공: RedirectResponse(f"/products/{product_id}?msg=stock_out", status_code=303)
-    pass
+    try:
+        body = StockChange(quantity=quantity)
+        stock_out(product_id, body.quantity)
+    except ValidationError as e:
+        return render_detail(
+            request, product_id, error=validation_message(e), status_code=400
+        )
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise
+        return render_detail(
+            request, product_id, error=e.detail, status_code=e.status_code
+        )
+    return RedirectResponse(f"/products/{product_id}?msg=stock_out", status_code=303)
 
 
 @app.post("/products/{product_id}/delete")
@@ -557,4 +618,12 @@ def page_delete(request: Request, product_id: int):
     #   ① try: delete_product(product_id)
     #   ② except HTTPException → 8-6의 ③과 동일 (재고 남음 400)
     #   ③ 성공: RedirectResponse("/?msg=deleted", status_code=303)
-    pass
+    try:
+        delete_product(product_id)
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise
+        return render_detail(
+            request, product_id, error=e.detail, status_code=e.status_code
+        )
+    return RedirectResponse("/?msg=deleted", status_code=303)
