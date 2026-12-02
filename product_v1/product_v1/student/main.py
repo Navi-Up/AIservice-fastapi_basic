@@ -51,19 +51,25 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
 
-
 # ---------------------------------------------------------------------
 # STEP 1. DB 접속 정보  (회원 관리 v1과 동일)
 # ---------------------------------------------------------------------
 # TODO 1-1: host / port / user / password / database("fastapi_db") / charset / cursorclass
 DB_CONFIG = {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password": "1234",
+    "database": "fastapi_db",
+    "charset": "utf8mb4",
+    "cursorclass": pymysql.cursors.DictCursor,
     # 여기에 작성
 }
 
 
 def get_connection():
     # TODO 1-2: pymysql.connect(**DB_CONFIG) 반환
-    pass
+    return pymysql.connect(**DB_CONFIG)
 
 
 # ---------------------------------------------------------------------
@@ -79,6 +85,15 @@ def get_connection():
 #   created_at  DATETIME        DEFAULT CURRENT_TIMESTAMP
 #   updated_at  DATETIME        DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 CREATE_PRODUCT_TABLE = """
+CREATE TABLE IF NOT EXISTS product (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    code       VARCHAR(7)   NOT NULL UNIQUE,
+    name       VARCHAR(100) NOT NULL,
+    price      INT          NOT NULL,
+    stock      INT          NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+)
 """
 
 
@@ -86,7 +101,21 @@ def init_db():
     # TODO 2-2: 회원 관리 v1의 init_db()와 같은 방식
     #   ① database를 뺀 설정으로 접속 → CREATE DATABASE IF NOT EXISTS fastapi_db ... → commit
     #   ② get_connection()으로 접속 → CREATE_PRODUCT_TABLE 실행 → commit
-    pass
+    # ① database를 뺀 설정으로 접속해서 DB 먼저 만들기
+    config = {k: v for k, v in DB_CONFIG.items() if k != "database"}
+    with pymysql.connect(**config) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS {DB_CONFIG['database']} "
+                "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        conn.commit()
+
+    # ② 만든 DB에 접속해서 product 테이블 만들기
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(CREATE_PRODUCT_TABLE)
+        conn.commit()
 
 
 @asynccontextmanager
