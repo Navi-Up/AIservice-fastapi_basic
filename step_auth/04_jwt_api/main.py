@@ -1,5 +1,5 @@
 # =====================================================================
-#  [인증 04] JWT 로그인 API — OAuth2 Bearer 표준 방식  
+#  [인증 04] JWT 로그인 API — OAuth2 Bearer 표준 방식
 # =====================================================================
 #  📌 사용자 : alice / password (user) · admin / admin1234 (admin)
 #  📚 TODO 1 → 6 순서로 작성
@@ -16,12 +16,16 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt import ExpiredSignatureError, InvalidTokenError
 
-SECRET_KEY = os.environ.get("JWT_SECRET_KEY", "dev-only-secret-key-change-me-0123456789")
+SECRET_KEY = os.environ.get(
+    "JWT_SECRET_KEY", "dev-only-secret-key-change-me-0123456789"
+)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
 app = FastAPI(title="인증 04 - JWT")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")   # Authorization: Bearer <토큰> 을 꺼내 줌
+oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="token"
+)  # Authorization: Bearer <토큰> 을 꺼내 줌
 
 
 def hash_password(plain: str) -> str:
@@ -33,19 +37,36 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 USERS_DB = {
-    "alice": {"username": "alice", "hashed_password": hash_password("password"), "role": "user"},
-    "admin": {"username": "admin", "hashed_password": hash_password("admin1234"), "role": "admin"},
+    "alice": {
+        "username": "alice",
+        "hashed_password": hash_password("password"),
+        "role": "user",
+    },
+    "admin": {
+        "username": "admin",
+        "hashed_password": hash_password("admin1234"),
+        "role": "admin",
+    },
 }
 
 
-def create_access_token(data: dict, expires_delta: timedelta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)) -> str:
+def create_access_token(
+    data: dict,
+    expires_delta: timedelta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+) -> str:
     # TODO 1: data 복사 → "exp" = 지금(UTC) + expires_delta → jwt.encode(…, SECRET_KEY, algorithm=ALGORITHM)
+    data_copy = data.copy()
+    expire = datetime.now(timezone.utc) + expires_delta
+    data_copy.update({"exp": expire})
+    return jwt.encode(data_copy, SECRET_KEY, algorithm=ALGORITHM)
     pass
 
 
 def credentials_error(detail: str) -> HTTPException:
     """(완성본 제공) 401 + Bearer 헤더"""
-    return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
+    return HTTPException(
+        status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"}
+    )
 
 
 def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
@@ -55,13 +76,25 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
     #      InvalidTokenError     → raise credentials_error("Invalid token")
     #   ② user = USERS_DB.get(payload.get("sub"))  → None이면 credentials_error("User not found")
     #   ③ user 반환
-    pass
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except ExpiredSignatureError:
+        raise credentials_error("Token has expired")
+    except InvalidTokenError:
+        raise credentials_error("Invalid token")
+
+    user = USERS_DB.get(payload.get("sub"))
+    if not user:
+        raise credentials_error("User not found")
+    return user
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
     # TODO 3: user["role"]이 "admin"이 아니면 HTTPException(403, "Admin only") → 아니면 user 반환
     #   ※ 401 = 누구인지 모름 / 403 = 누구인지 알지만 권한 없음
-    pass
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    return user
 
 
 # TODO 4: POST /token  (매개변수: form: OAuth2PasswordRequestForm = Depends())
@@ -69,13 +102,26 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 #   ② user가 없거나 verify_password 실패 → raise credentials_error("Incorrect username or password")
 #   ③ token = create_access_token({"sub": user["username"], "role": user["role"]})
 #   ④ return {"access_token": token, "token_type": "bearer"}
+@app.post("/token")
+def login_for_access_token(form: OAuth2PasswordRequestForm = Depends()):
+    user = USERS_DB.get(form.username)
+    if not user or not verify_password(form.password, user["hashed_password"]):
+        raise credentials_error("Incorrect username or password")
+    token = create_access_token({"sub": user["username"], "role": user["role"]})
+    return {"access_token": token, "token_type": "bearer"}
 
 
 # TODO 5: GET /me → {"username": …, "role": …}   (Depends(get_current_user))
 #   ※ hashed_password는 응답에 넣지 않기 (채점 항목!)
+@app.get("/me")
+def read_me(user: dict = Depends(get_current_user)):
+    return {"username": user["username"], "role": user["role"]}
 
 
 # TODO 6: GET /admin → {"message": f"Welcome, {user['username']}"}   (Depends(require_admin))
+@app.get("/admin")
+def read_admin(user: dict = Depends(require_admin)):
+    return {"message": f"Welcome, {user['username']}"}
 
 
 # ---------------------------------------------------------------------
