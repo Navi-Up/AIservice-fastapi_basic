@@ -1,5 +1,5 @@
 # =====================================================================
-#  [인증 03] JWT 구조와 검증 — 서버 없이 함수로 
+#  [인증 03] JWT 구조와 검증 — 서버 없이 함수로
 # =====================================================================
 #  📚 TODO 1 → 5 순서로 작성
 #  ▶ 실행 : python main.py
@@ -13,23 +13,28 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from jwt import ExpiredSignatureError, InvalidTokenError
 
-SECRET_KEY = "practice-secret-key-0123456789abcdef"   # 32바이트 이상
+SECRET_KEY = "practice-secret-key-0123456789abcdef"  # 32바이트 이상
 ALGORITHM = "HS256"
 
 
-def create_token(data: dict, expires_delta: timedelta = timedelta(minutes=30), key: str = SECRET_KEY) -> str:
+def create_token(
+    data: dict, expires_delta: timedelta = timedelta(minutes=30), key: str = SECRET_KEY
+) -> str:
     # TODO 1:
     #   ① payload = data.copy()          ← 원본 dict를 바꾸지 않기 (채점 항목!)
     #   ② now = datetime.now(timezone.utc)
     #   ③ payload에 "iat": now, "exp": now + expires_delta 추가
     #   ④ return jwt.encode(payload, key, algorithm=ALGORITHM)
-    pass
+    payload = data.copy()
+    now = datetime.now(timezone.utc)
+    payload.update({"iat": now, "exp": now + expires_delta})
+    return jwt.encode(payload, key, algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> dict:
     # TODO 2: jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     #   ※ algorithms=[…] 를 빼면 DecodeError
-    pass
+    return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
 
 
 def b64url_decode(part: str) -> dict:
@@ -41,7 +46,12 @@ def b64url_decode(part: str) -> dict:
 def split_token(token: str) -> dict:
     # TODO 3: token.split(".")로 세 부분을 나눠
     #   {"header": b64url_decode(…), "payload": b64url_decode(…), "signature": 세번째 그대로}
-    pass
+    header, payload, signature = token.split(".")
+    return {
+        "header": b64url_decode(header),
+        "payload": b64url_decode(payload),
+        "signature": signature,
+    }
 
 
 def check_token(token: str) -> str:
@@ -49,7 +59,13 @@ def check_token(token: str) -> str:
     #   성공 → "valid"
     #   except ExpiredSignatureError → "expired"     ← 하위 예외를 먼저!
     #   except InvalidTokenError     → "invalid"
-    pass
+    try:
+        decode_token(token)
+        return "valid"
+    except ExpiredSignatureError:
+        return "expired"
+    except InvalidTokenError:
+        return "invalid"
 
 
 def tamper_payload(token: str, **changes) -> str:
@@ -57,7 +73,9 @@ def tamper_payload(token: str, **changes) -> str:
     header, payload, signature = token.split(".")
     data = b64url_decode(payload)
     data.update(changes)
-    new_payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    new_payload = (
+        base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    )
     return f"{header}.{new_payload}.{signature}"
 
 
@@ -68,11 +86,26 @@ if __name__ == "__main__":
     # print(check_token(token))                               # valid
     # print(check_token(create_token({"sub": "a"}, timedelta(seconds=-1))))   # expired
     # print(check_token(tamper_payload(token, role="admin")))                  # invalid
-    pass
+    token = create_token({"sub": "alice", "role": "user"})
+    print(split_token(token))  # 비밀 키 없이 읽힘!
+    print(check_token(token))  # valid
+    print(check_token(create_token({"sub": "a"}, timedelta(seconds=-1))))  # expired
+    print(check_token(tamper_payload(token, role="admin")))  # invalid
 
 # ---------------------------------------------------------------------
 # 🤔 생각해 보기
 #   1) payload가 누구에게나 보인다면, JWT에 넣으면 안 되는 정보는?
+# 비밀번호, 비밀번호 해시
+# 주민등록번호, 카드번호, 계좌번호 같은 개인정보
+# 전화번호, 주소, 이메일 등 노출되면 안 되는 개인 식별 정보
+# API 키, DB 접속 정보 같은 내부 비밀값
+# 내부 시스템 구조처럼 공격자에게 힌트가 되는 정보
 #   2) role을 admin으로 바꾼 위조 토큰이 거부되는 이유는?
+# 서명은 원래 payload에 SECRET_KEY를 써서 만든 값이라, 
+# payload를 바꾸면 서버가 다시 계산한 서명과 일치하지 않고, 
+# 키가 없는 공격자는 바뀐 payload에 맞는 새 서명을 만들 수 없기 때문입니다.
 #   3) except InvalidTokenError를 ExpiredSignatureError보다 위에 쓰면 어떻게 될까?
+# except는 위에서부터 차례로 확인하고, 처음 맞는 블록 하나만 실행합니다. 
+# 만료된 토큰에서 나는 ExpiredSignatureError도 InvalidTokenError의 한 종류이므로,
+# InvalidTokenError를 먼저 쓰면 만료된 토큰도 invalid로 처리되어 expired를 확인할 수 없게 됩니다.
 # ---------------------------------------------------------------------
