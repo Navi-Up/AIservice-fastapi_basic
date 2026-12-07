@@ -1,0 +1,17 @@
+$kind: http-request
+name: 12 POST /refresh — 변조 (실패)
+description: 토큰 끝에 x 를 붙여 서명이 맞지 않게 만듦
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}x"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Invalid token", () => pm.expect(pm.response.json().detail).to.eql("Invalid token"));
+    language: text/javascript
+order: 12000

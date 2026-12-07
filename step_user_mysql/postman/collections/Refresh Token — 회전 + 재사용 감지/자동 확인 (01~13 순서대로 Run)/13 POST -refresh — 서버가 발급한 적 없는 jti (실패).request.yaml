@@ -1,0 +1,30 @@
+$kind: http-request
+name: 13 POST /refresh — 서버가 발급한 적 없는 jti (실패)
+description: |-
+  Pre-request 스크립트가 SECRET_KEY 로 서명한 가짜 refresh(jti=not-issued)를 만들어 forged 변수에 저장.
+  서명은 맞지만 REFRESH_STORE 에 없음
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{forged}}"}'
+scripts:
+  - type: beforeRequest
+    code: |-
+      // 서명은 진짜(SECRET_KEY)인데 서버 장부에 없는 jti 로 refresh 토큰을 직접 만든다
+      const CJ = require("crypto-js");                     // Postman 내장 crypto-js (HMAC 계산)
+      const b64url = (wa) => CJ.enc.Base64.stringify(wa).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+      const enc = (obj) => b64url(CJ.enc.Utf8.parse(JSON.stringify(obj)));
+      const header = enc({ alg: "HS256", typ: "JWT" });
+      const payload = enc({ sub: "alice", type: "refresh", jti: "not-issued", family: "x", exp: 9999999999 });
+      const signature = b64url(CJ.HmacSHA256(header + "." + payload, pm.collectionVariables.get("secret_key")));
+      pm.collectionVariables.set("forged", header + "." + payload + "." + signature);
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Invalid refresh token", () => pm.expect(pm.response.json().detail).to.eql("Invalid refresh token"));
+    language: text/javascript
+order: 13000

@@ -7,6 +7,7 @@ workspace:
 cloudResources:
   collections:
     ../postman/collections/회원관리 API (FastAPI + MySQL): 0c94f2df-df1b-4210-8778-a94582a3e7e6
+    ../postman/collections/Refresh Token — 회전 + 재사용 감지: 531ef3a2-4fa0-4a4c-afac-5ea56aaff37c
 
 # All resources in the `postman/` folder are automatically registered in Local View.
 # Point to additional files outside the `postman/` folder to register them individually. Example:

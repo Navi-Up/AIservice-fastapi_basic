@@ -67,5 +67,5 @@ def test_server_handles_other_requests_while_waiting():
             return rs, time.perf_counter() - start
 
     rs, sec = asyncio.run(run())
-    assert all(r.status_code == 200 for r in rs)
+    assert all(r.status_code == 200 and r.json()["message"] == "Hello, World!" for r in rs)
     assert sec < 2 * D

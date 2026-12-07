@@ -1,0 +1,819 @@
+{
+  "info": {
+    "name": "05 Refresh Token — 회전 + 재사용 감지",
+    "description": "step_auth/05_refresh_token 확인용 컬렉션\n\n실행: uvicorn main:app --reload\n① '자동 확인' 폴더 → 오른쪽 클릭 Run folder (Collection Runner) → 01~13 차례로 실행, 테스트 결과 확인\n② '시간 대기' 폴더는 설명에 적힌 시간만큼 기다리며 하나씩 Send\n\n토큰은 Variables 탭의 access · refresh · old_refresh 에 자동 저장됩니다.\n※ 코드를 저장해 서버가 재시작되면 REFRESH_STORE 가 비워지므로 01 부터 다시 실행하세요.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "자동 확인 (01~13 순서대로 Run)",
+      "item": [
+        {
+          "name": "01 POST /token — 정상 로그인",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);",
+                  "}",
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"응답 키 4개\", () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql([\"access_token\",\"expires_in\",\"refresh_token\",\"token_type\"]));",
+                  "pm.test(\"token_type = bearer\", () => pm.expect(pm.response.json().token_type).to.eql(\"bearer\"));",
+                  "pm.test(\"expires_in = access 수명(초)\", () => pm.expect(pm.response.json().expires_in).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "token"
+              ]
+            },
+            "description": "access + refresh 발급 → 컬렉션 변수 access, refresh 에 자동 저장"
+          }
+        },
+        {
+          "name": "02 GET /me — access 사용",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"내 정보\", () => pm.expect(pm.response.json()).to.eql({username: \"alice\", role: \"user\"}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "Authorization: Bearer {{access}}"
+          }
+        },
+        {
+          "name": "03 GET /me — refresh로 호출 (실패)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Invalid token type\", () => pm.expect(pm.response.json().detail).to.eql(\"Invalid token type\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{refresh}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "refresh 토큰으로 API 를 호출하면 type 검사에서 막힘"
+          }
+        },
+        {
+          "name": "04 POST /refresh — access를 넣음 (실패)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Invalid token type\", () => pm.expect(pm.response.json().detail).to.eql(\"Invalid token type\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{access}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "access 토큰으로는 재발급할 수 없음"
+          }
+        },
+        {
+          "name": "05 POST /refresh — 정상 재발급 (회전)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"old_refresh\", pm.collectionVariables.get(\"refresh\"));   // 옛 것 보관 (재사용 실험용)",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);                              // 새 access",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);                            // 새 refresh 로 교체",
+                  "}",
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"새 refresh 가 이전 것과 다름 (회전)\", () => {",
+                  "  pm.expect(pm.collectionVariables.get(\"refresh\")).to.not.eql(pm.collectionVariables.get(\"old_refresh\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "새 access + 새 refresh. 옛 refresh 는 old_refresh 변수에 보관"
+          }
+        },
+        {
+          "name": "06 POST /refresh — 이미 쓴 refresh 재사용 (탈취 감지)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Refresh token reuse detected\", () => pm.expect(pm.response.json().detail).to.eql(\"Refresh token reuse detected\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{old_refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "05 에서 이미 쓴 refresh 를 다시 보냄 → 그 로그인(family) 전체 폐기"
+          }
+        },
+        {
+          "name": "07 POST /refresh — 재사용 감지 후 최신 refresh",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"old_refresh\", pm.collectionVariables.get(\"refresh\"));   // 옛 것 보관 (재사용 실험용)",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);                              // 새 access",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);                            // 새 refresh 로 교체",
+                  "}",
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Refresh token revoked\", () => pm.expect(pm.response.json().detail).to.eql(\"Refresh token revoked\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "정상 사용자의 최신 토큰도 함께 폐기됨 → 다시 로그인 필요"
+          }
+        },
+        {
+          "name": "08 POST /token — 다시 로그인",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);",
+                  "}",
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "token"
+              ]
+            },
+            "description": "로그아웃 실습을 위해 새로 로그인 (새 family)"
+          }
+        },
+        {
+          "name": "09 POST /logout — 로그아웃",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"logged out\", () => pm.expect(pm.response.json()).to.eql({message: \"logged out\"}));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/logout",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "logout"
+              ]
+            },
+            "description": "이 로그인(family)의 refresh 전부 폐기"
+          }
+        },
+        {
+          "name": "10 POST /refresh — 로그아웃한 refresh",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"old_refresh\", pm.collectionVariables.get(\"refresh\"));   // 옛 것 보관 (재사용 실험용)",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);                              // 새 access",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);                            // 새 refresh 로 교체",
+                  "}",
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Refresh token revoked\", () => pm.expect(pm.response.json().detail).to.eql(\"Refresh token revoked\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "로그아웃으로 폐기된 refresh 는 재발급 불가"
+          }
+        },
+        {
+          "name": "11 GET /me — 로그아웃 후에도 access 는 유효 (JWT 한계)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "access 는 서버에 저장하지 않으므로 만료(ACCESS_TOKEN_EXPIRE)까지는 200"
+          }
+        },
+        {
+          "name": "12 POST /refresh — 변조 (실패)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Invalid token\", () => pm.expect(pm.response.json().detail).to.eql(\"Invalid token\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}x\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "토큰 끝에 x 를 붙여 서명이 맞지 않게 만듦"
+          }
+        },
+        {
+          "name": "13 POST /refresh — 서버가 발급한 적 없는 jti (실패)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 서명은 진짜(SECRET_KEY)인데 서버 장부에 없는 jti 로 refresh 토큰을 직접 만든다",
+                  "const CJ = require(\"crypto-js\");                     // Postman 내장 crypto-js (HMAC 계산)",
+                  "const b64url = (wa) => CJ.enc.Base64.stringify(wa).replace(/=+$/, \"\").replace(/\\+/g, \"-\").replace(/\\//g, \"_\");",
+                  "const enc = (obj) => b64url(CJ.enc.Utf8.parse(JSON.stringify(obj)));",
+                  "const header = enc({ alg: \"HS256\", typ: \"JWT\" });",
+                  "const payload = enc({ sub: \"alice\", type: \"refresh\", jti: \"not-issued\", family: \"x\", exp: 9999999999 });",
+                  "const signature = b64url(CJ.HmacSHA256(header + \".\" + payload, pm.collectionVariables.get(\"secret_key\")));",
+                  "pm.collectionVariables.set(\"forged\", header + \".\" + payload + \".\" + signature);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Invalid refresh token\", () => pm.expect(pm.response.json().detail).to.eql(\"Invalid refresh token\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{forged}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "Pre-request 스크립트가 SECRET_KEY 로 서명한 가짜 refresh(jti=not-issued)를 만들어 forged 변수에 저장.\n서명은 맞지만 REFRESH_STORE 에 없음"
+          }
+        }
+      ]
+    },
+    {
+      "name": "시간 대기 (하나씩 Send)",
+      "item": [
+        {
+          "name": "W1 POST /token — 로그인 (대기 실습 시작)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);",
+                  "}",
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "alice",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "password",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/token",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "token"
+              ]
+            },
+            "description": "이 요청 뒤에 시간을 기다린 다음 W2, W3, W4 를 보냅니다."
+          }
+        },
+        {
+          "name": "W2 GET /me — access 만료 (ACCESS_TOKEN_EXPIRE 뒤에 Send)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Token has expired\", () => pm.expect(pm.response.json().detail).to.eql(\"Token has expired\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/me",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "me"
+              ]
+            },
+            "description": "W1 후 access 수명(ACCESS_TOKEN_EXPIRE, 예: 2분)이 지나면 Send"
+          }
+        },
+        {
+          "name": "W3 POST /refresh — 만료 후 재발급 → 다시 정상",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const b = pm.response.json();",
+                  "  pm.collectionVariables.set(\"old_refresh\", pm.collectionVariables.get(\"refresh\"));   // 옛 것 보관 (재사용 실험용)",
+                  "  pm.collectionVariables.set(\"access\", b.access_token);                              // 새 access",
+                  "  pm.collectionVariables.set(\"refresh\", b.refresh_token);                            // 새 refresh 로 교체",
+                  "}",
+                  "pm.test(\"상태 코드 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "access 가 만료돼도 refresh 로 다시 로그인 없이 새 토큰 발급"
+          }
+        },
+        {
+          "name": "W4 POST /refresh — refresh 만료 (REFRESH_TOKEN_EXPIRE 뒤에 Send)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"상태 코드 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"detail = Refresh token has expired\", () => pm.expect(pm.response.json().detail).to.eql(\"Refresh token has expired\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refresh_token\": \"{{refresh}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/refresh",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "refresh"
+              ]
+            },
+            "description": "W1 을 다시 보낸 뒤 refresh 수명(REFRESH_TOKEN_EXPIRE, 예: 5분) 동안 아무 요청도 하지 말고 기다렸다가 Send"
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "secret_key",
+      "value": "dev-only-secret-key-change-me-0123456789",
+      "description": "13번 가짜 토큰 서명용 — main.py 의 SECRET_KEY 와 같아야 함"
+    },
+    {
+      "key": "access",
+      "value": ""
+    },
+    {
+      "key": "refresh",
+      "value": ""
+    },
+    {
+      "key": "old_refresh",
+      "value": ""
+    },
+    {
+      "key": "forged",
+      "value": ""
+    }
+  ]
+}

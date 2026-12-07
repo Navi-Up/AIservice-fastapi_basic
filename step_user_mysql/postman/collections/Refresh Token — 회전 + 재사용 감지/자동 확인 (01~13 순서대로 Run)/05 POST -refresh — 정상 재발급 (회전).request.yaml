@@ -1,0 +1,25 @@
+$kind: http-request
+name: 05 POST /refresh — 정상 재발급 (회전)
+description: 새 access + 새 refresh. 옛 refresh 는 old_refresh 변수에 보관
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("old_refresh", pm.collectionVariables.get("refresh"));   // 옛 것 보관 (재사용 실험용)
+        pm.collectionVariables.set("access", b.access_token);                              // 새 access
+        pm.collectionVariables.set("refresh", b.refresh_token);                            // 새 refresh 로 교체
+      }
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+      pm.test("새 refresh 가 이전 것과 다름 (회전)", () => {
+        pm.expect(pm.collectionVariables.get("refresh")).to.not.eql(pm.collectionVariables.get("old_refresh"));
+      });
+    language: text/javascript
+order: 5000

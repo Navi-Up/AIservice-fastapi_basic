@@ -1,0 +1,16 @@
+$kind: http-request
+name: W2 GET /me — access 만료 (ACCESS_TOKEN_EXPIRE 뒤에 Send)
+description: W1 후 access 수명(현재 설정 2분)이 지나면 Send
+url: "{{base_url}}/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{access}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Token has expired", () => pm.expect(pm.response.json().detail).to.eql("Token has expired"));
+    language: text/javascript
+order: 2000

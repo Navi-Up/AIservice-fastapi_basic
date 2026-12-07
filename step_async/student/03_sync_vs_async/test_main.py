@@ -42,17 +42,20 @@ def test_async_runs_in_main_thread():
 
 
 def test_async_concurrent_is_fast():
-    _, sec = burst("/async")
+    rs, sec = burst("/async")
+    assert all(r.status_code == 200 and r.json()["type"] == "async" for r in rs)
     assert sec < 3 * S                                    # 10개인데 약 0.2초
 
 
 def test_sync_concurrent_is_also_fast():
-    _, sec = burst("/sync")
+    rs, sec = burst("/sync")
+    assert all(r.status_code == 200 and r.json()["type"] == "sync" for r in rs)
     assert sec < 3 * S                                    # def 도 쓰레드풀 덕분에 약 0.2초
 
 
 def test_blocking_in_async_is_slow():
-    _, sec = burst("/blocking")
+    rs, sec = burst("/blocking")
+    assert all(r.status_code == 200 and r.json()["type"] == "blocking" for r in rs)
     assert sec >= N * S * 0.9                             # 10개 × 0.2초 = 약 2초 (하나씩)
 
 

@@ -1,0 +1,17 @@
+$kind: collection
+description: |-
+  step_auth/05_refresh_token 확인용 컬렉션
+
+  실행: uvicorn main:app --reload
+  ① '자동 확인' 폴더 → 오른쪽 클릭 Run folder (Collection Runner) → 01~13 차례로 실행, 테스트 결과 확인
+  ② '시간 대기' 폴더는 설명에 적힌 시간만큼 기다리며 하나씩 Send
+
+  토큰은 Variables 탭의 access · refresh · old_refresh 에 자동 저장됩니다.
+  ※ 코드를 저장해 서버가 재시작되면 REFRESH_STORE 가 비워지므로 01 부터 다시 실행하세요.
+variables:
+  base_url: http://127.0.0.1:8000
+  secret_key: dev-only-secret-key-change-me-0123456789
+  access: ""
+  refresh: ""
+  old_refresh: ""
+  forged: ""

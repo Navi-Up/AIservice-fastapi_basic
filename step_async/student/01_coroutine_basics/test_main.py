@@ -41,7 +41,8 @@ def test_sequential_takes_sum():
 
 
 def test_gather_takes_max():
-    _, sec = timed(main.run_concurrent(JOBS))
+    result, sec = timed(main.run_concurrent(JOBS))
+    assert result is not None and len(result) == 3
     assert sec < 0.45
 
 
