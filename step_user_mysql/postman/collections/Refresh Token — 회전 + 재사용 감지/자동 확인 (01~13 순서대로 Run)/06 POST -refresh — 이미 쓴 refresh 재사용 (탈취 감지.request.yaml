@@ -1,0 +1,17 @@
+$kind: http-request
+name: 06 POST /refresh — 이미 쓴 refresh 재사용 (탈취 감지)
+description: 05 에서 이미 쓴 refresh 를 다시 보냄 → 그 로그인(family) 전체 폐기
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{old_refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Refresh token reuse detected", () => pm.expect(pm.response.json().detail).to.eql("Refresh token reuse detected"));
+    language: text/javascript
+order: 6000

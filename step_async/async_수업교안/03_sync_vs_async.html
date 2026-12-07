@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>def vs async def — FastAPI 는 어떻게 실행할까? — 동작 원리</title><style>
+:root{--blue:#2563EB;--blue-l:#EFF6FF;--blue-b:#BFDBFE;--pur:#7C3AED;--pur-l:#F5F3FF;--pur-b:#DDD6FE;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0;--panel:#F8FAFC;--red:#B42318}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink)}
+body{font-family:'D2Coding','JetBrains Mono','Cascadia Code',Consolas,'Malgun Gothic','Apple SD Gothic Neo',monospace;line-height:1.6}
+.bar{height:5px;background:linear-gradient(90deg,var(--blue),var(--pur))}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 24px 48px}
+header .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.badge{background:var(--pur);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700}
+h1{font-size:26px;margin:0;letter-spacing:-.3px}
+.sub{color:var(--muted);margin:8px 0 14px;font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.chip{border:1px solid var(--blue-b);background:var(--blue-l);color:var(--blue);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.chip.p{border-color:var(--pur-b);background:var(--pur-l);color:var(--pur)}
+nav.toc{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+nav.toc a{color:var(--ink);text-decoration:none;font-size:13px;padding:4px 10px;border-radius:8px;background:#fff;border:1px solid var(--line)}
+nav.toc a:hover{border-color:var(--blue);color:var(--blue)}
+section.card{border:1px solid var(--line);border-radius:14px;padding:18px 18px 12px;margin:20px 0;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+section.card h2{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+section.card h2 .n{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;font-size:14px}
+.lead{color:#334155;margin:4px 0 12px;font-size:14px}
+svg{width:100%;height:auto;display:block;font-family:inherit}
+ul.notes{margin:10px 0 4px;padding-left:20px;font-size:13.5px;color:#334155}
+ul.notes li{margin:3px 0}
+code{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:.92em}
+.todo{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:6px}
+.todo div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;background:#fff}
+.todo b{color:var(--pur)}
+footer{margin-top:28px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+.pager{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}
+.pager a{color:var(--blue);text-decoration:none;font-weight:700}
+table.cmp{width:100%;border-collapse:collapse;font-size:13.5px}
+table.cmp th,table.cmp td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.cmp th{background:var(--panel)}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+a.c{display:block;border:1px solid var(--line);border-radius:14px;padding:16px;text-decoration:none;color:var(--ink);background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+a.c:hover{border-color:var(--blue)} a.c .b{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;margin-right:8px;font-weight:700}
+a.c small{display:block;color:var(--muted);margin-top:8px;font-size:12.5px}
+</style></head>
+<body><div class="bar"></div><div class="wrap">
+<header><div class="top"><span class="badge">비동기 · 03</span><h1>def vs async def — FastAPI 는 어떻게 실행할까?</h1></div>
+<p class="sub">성능 비교를 다시 측정하고, async def 안의 블로킹 호출이 왜 위험한지 확인</p><div class="chips"><span class="chip">03_sync_vs_async/main.py</span><span class="chip p">pytest 7개</span><span class="chip">bench.py</span><span class="chip p">client_compare.py</span></div></header>
+<nav class="toc"><a href="#runtime">1. 실행 구조 — 이벤트 루프와 쓰레드풀</a><a href="#book">2. 비교의 함정 — client_compare.py (실측)</a><a href="#burst">3. 요청 10개를 동시에 보내면 (bench.py · 실측)</a><a href="#bench">4. bench.py 전체 결과 (실측)</a><a href="#pool">5. 쓰레드풀 기본 40개 — 동시 50개면?</a></nav>
+<section class="card" id="runtime"><h2><span class="n">1</span>실행 구조 — 이벤트 루프와 쓰레드풀</h2><p class="lead"><code>info()</code> 응답의 <code>thread</code> 값으로 직접 확인할 수 있습니다: /sync → <code>AnyIO worker thread</code>, /async → <code>MainThread</code>.</p><svg viewBox="0 0 1100 320" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="20" width="150" height="250" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+<text x="85" y="46" font-size="13" fill="#475569" font-weight="800" text-anchor="middle" xml:space="preserve">요청들</text>
+<rect x="30" y="64" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="81" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #1</text>
+<rect x="30" y="96" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="113" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #2</text>
+<rect x="30" y="128" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="145" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #3</text>
+<rect x="30" y="160" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="177" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #4</text>
+<rect x="30" y="192" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="209" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #5</text>
+<rect x="30" y="224" width="110" height="24" rx="6" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="85" y="241" font-size="10.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">GET /… #6</text>
+<rect x="200" y="10" width="890" height="270" rx="14" fill="#fff" stroke="#94A3B8" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="218" y="34" font-size="12" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">uvicorn 프로세스</text>
+<rect x="220" y="48" width="420" height="214" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6"/>
+<text x="430" y="74" font-size="13.5" fill="#7C3AED" font-weight="800" text-anchor="middle" xml:space="preserve">이벤트 루프 · MainThread (1개)</text>
+<rect x="240" y="90" width="380" height="52" rx="8" fill="#fff" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="430" y="112" font-size="12" fill="#0F172A" font-weight="700" text-anchor="middle" xml:space="preserve">async def 엔드포인트를 직접 실행</text>
+<text x="430" y="131" font-size="11" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">await 지점마다 다른 요청으로 전환</text>
+<rect x="240" y="154" width="380" height="50" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.1"/>
+<text x="430" y="176" font-size="11.5" fill="#067647" font-weight="700" text-anchor="middle" xml:space="preserve">✓ await asyncio.sleep / httpx.AsyncClient</text>
+<text x="430" y="195" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">기다리는 동안 다른 요청 처리</text>
+<rect x="240" y="212" width="380" height="40" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.1"/>
+<text x="430" y="237" font-size="11.5" fill="#B42318" font-weight="700" text-anchor="middle" xml:space="preserve">❌ time.sleep / requests → 루프 전체 정지</text>
+<rect x="680" y="48" width="390" height="214" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+<text x="875" y="74" font-size="13.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">쓰레드풀 · AnyIO worker thread × 40</text>
+<rect x="700" y="90" width="350" height="52" rx="8" fill="#fff" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="875" y="112" font-size="12" fill="#0F172A" font-weight="700" text-anchor="middle" xml:space="preserve">def 엔드포인트를 실행</text>
+<text x="875" y="131" font-size="11" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">요청 1개 = 쓰레드 1개</text>
+<rect x="708" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="725" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="742" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="759" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="776" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="793" y="162" width="12" height="12" rx="3" fill="#2563EB" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="810" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="827" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="844" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="861" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="878" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="895" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="912" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="929" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="946" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="963" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="980" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="997" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="1014" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="1031" y="162" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="708" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="725" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="742" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="759" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="776" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="793" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="810" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="827" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="844" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="861" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="878" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="895" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="912" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="929" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="946" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="963" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="980" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="997" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="1014" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<rect x="1031" y="179" width="12" height="12" rx="3" fill="#fff" stroke="#BFDBFE" stroke-width="1"/>
+<text x="875" y="222" font-size="11.5" fill="#067647" font-weight="700" text-anchor="middle" xml:space="preserve">블로킹해도 그 쓰레드만 멈춤 ✓</text>
+<text x="875" y="244" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">41번째 요청부터는 빈 쓰레드를 기다림</text>
+<path d="M164,120 L234,120" fill="none" stroke="#7C3AED" stroke-width="1.7" marker-end="url(#ah-purple)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="160.9" y="99.5" width="74.1" height="17.5" rx="4" fill="#fff"/>
+<text x="198" y="112" font-size="11.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">async def</text>
+<path d="M164,240 L180,240 L180,296" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#ah-blue)" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M180,296 L660,296 L660,120 L692,120" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#ah-blue)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="380" y="286" width="120" height="20" rx="4" fill="#fff" stroke="#fff" stroke-width="0"/>
+<text x="440" y="300" font-size="11.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">def 엔드포인트</text></svg></section><section class="card" id="book"><h2><span class="n">2</span>비교의 함정 — client_compare.py (실측)</h2><p class="lead"><b>굵은 테두리 두 칸</b>만 비교하면 async 가 10배 빠른 것처럼 보입니다. 클라이언트를 바꿔 보면 def 엔드포인트도 동시 요청에 1초입니다.</p><svg viewBox="0 0 1100 300" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="220" y="10" width="278" height="50" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="359.0" y="32" font-size="13.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">/sync</text>
+<text x="359.0" y="51" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">def + time.sleep</text>
+<rect x="510" y="10" width="278" height="50" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.2"/>
+<text x="649.0" y="32" font-size="13.5" fill="#7C3AED" font-weight="800" text-anchor="middle" xml:space="preserve">/async</text>
+<text x="649.0" y="51" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">async def + await sleep</text>
+<rect x="800" y="10" width="278" height="50" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="939.0" y="32" font-size="13.5" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">/blocking</text>
+<text x="939.0" y="51" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">async def + time.sleep ❌</text>
+<text x="20" y="40" font-size="11" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">클라이언트 ↓ / 엔드포인트 →</text>
+<rect x="10" y="74" width="198" height="72" rx="10" fill="#475569" stroke="#475569" stroke-width="1.3"/>
+<text x="109" y="106" font-size="13.5" fill="#fff" font-weight="800" text-anchor="middle" xml:space="preserve">하나씩 보냄</text>
+<text x="109" y="126" font-size="10.5" fill="#E2E8F0" font-weight="400" text-anchor="middle" xml:space="preserve">requests 반복</text>
+<rect x="220" y="74" width="278" height="72" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="2.4"/>
+<text x="359.0" y="120" font-size="22" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.08초</text>
+<rect x="510" y="74" width="278" height="72" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.4"/>
+<text x="649.0" y="120" font-size="22" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.04초</text>
+<rect x="800" y="74" width="278" height="72" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.4"/>
+<text x="939.0" y="120" font-size="22" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.13초</text>
+<rect x="10" y="158" width="198" height="72" rx="10" fill="#475569" stroke="#475569" stroke-width="1.3"/>
+<text x="109" y="190" font-size="13.5" fill="#fff" font-weight="800" text-anchor="middle" xml:space="preserve">동시에 보냄</text>
+<text x="109" y="210" font-size="10.5" fill="#E2E8F0" font-weight="400" text-anchor="middle" xml:space="preserve">aiohttp + gather</text>
+<rect x="220" y="158" width="278" height="72" rx="10" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.4"/>
+<text x="359.0" y="204" font-size="22" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.01초</text>
+<rect x="510" y="158" width="278" height="72" rx="10" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="2.4"/>
+<text x="649.0" y="204" font-size="22" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.02초</text>
+<rect x="800" y="158" width="278" height="72" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.4"/>
+<text x="939.0" y="204" font-size="22" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.04초</text>
+<rect x="10" y="248" width="1080" height="50" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="26" y="278" font-size="12" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">client_compare.py 의 [1]~[4] 결과 · 요청 10개 · 각 1초</text></svg></section><section class="card" id="burst"><h2><span class="n">3</span>요청 10개를 동시에 보내면 (bench.py · 실측)</h2><p class="lead">막대 하나 = 요청 하나(1초). <b>/blocking 만</b> 계단처럼 하나씩 처리됩니다.</p><svg viewBox="0 0 1100 520" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="13" width="530" height="240" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="10" y="10" width="530" height="240" rx="12" fill="#fff" stroke="#E2E8F0" stroke-width="1.3"/>
+<text x="26" y="38" font-size="13" fill="#2563EB" font-weight="800" text-anchor="start" xml:space="preserve">/sync  def + time.sleep</text>
+<text x="26" y="58" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">쓰레드 10개가 각자 1초</text>
+<text x="524" y="40" font-size="15" fill="#2563EB" font-weight="800" text-anchor="end" xml:space="preserve">1.05초</text>
+<rect x="30" y="72" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="85" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="98" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="111" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="124" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="137" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="150" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="163" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="176" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="30" y="189" width="45" height="10" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<line x1="30" y1="212" x2="480" y2="212" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="30" y1="208" x2="30" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="30" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="75" y1="208" x2="75" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="75" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="120" y1="208" x2="120" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="120" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="165" y1="208" x2="165" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="165" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text>
+<line x1="210" y1="208" x2="210" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="210" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">4초</text>
+<line x1="255" y1="208" x2="255" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="255" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">5초</text>
+<line x1="300" y1="208" x2="300" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="300" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">6초</text>
+<line x1="345" y1="208" x2="345" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="345" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">7초</text>
+<line x1="390" y1="208" x2="390" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="390" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">8초</text>
+<line x1="435" y1="208" x2="435" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="435" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">9초</text>
+<line x1="480" y1="208" x2="480" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="480" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">10초</text>
+<rect x="560" y="13" width="530" height="240" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="560" y="10" width="530" height="240" rx="12" fill="#fff" stroke="#E2E8F0" stroke-width="1.3"/>
+<text x="576" y="38" font-size="13" fill="#7C3AED" font-weight="800" text-anchor="start" xml:space="preserve">/async  async def + await</text>
+<text x="576" y="58" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">루프 1개가 번갈아 처리</text>
+<text x="1074" y="40" font-size="15" fill="#7C3AED" font-weight="800" text-anchor="end" xml:space="preserve">1.04초</text>
+<rect x="580" y="72" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="85" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="98" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="111" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="124" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="137" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="150" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="163" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="176" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="580" y="189" width="45" height="10" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<line x1="580" y1="212" x2="1030" y2="212" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="580" y1="208" x2="580" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="580" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="625" y1="208" x2="625" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="625" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="670" y1="208" x2="670" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="670" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="715" y1="208" x2="715" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="715" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text>
+<line x1="760" y1="208" x2="760" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="760" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">4초</text>
+<line x1="805" y1="208" x2="805" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="805" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">5초</text>
+<line x1="850" y1="208" x2="850" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="850" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">6초</text>
+<line x1="895" y1="208" x2="895" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="895" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">7초</text>
+<line x1="940" y1="208" x2="940" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="940" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">8초</text>
+<line x1="985" y1="208" x2="985" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="985" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">9초</text>
+<line x1="1030" y1="208" x2="1030" y2="216" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="1030" y="230" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">10초</text>
+<rect x="10" y="268" width="530" height="240" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="10" y="265" width="530" height="240" rx="12" fill="#fff" stroke="#FECDCA" stroke-width="1.3"/>
+<text x="26" y="293" font-size="13" fill="#B42318" font-weight="800" text-anchor="start" xml:space="preserve">/blocking  async def + time.sleep ❌</text>
+<text x="26" y="313" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">루프가 멈춰 하나씩</text>
+<text x="524" y="295" font-size="15" fill="#B42318" font-weight="800" text-anchor="end" xml:space="preserve">10.05초</text>
+<rect x="30" y="327" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="75" y="340" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="120" y="353" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="165" y="366" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="210" y="379" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="255" y="392" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="300" y="405" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="345" y="418" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="390" y="431" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<rect x="435" y="444" width="45" height="10" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<line x1="30" y1="467" x2="480" y2="467" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="30" y1="463" x2="30" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="30" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="75" y1="463" x2="75" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="75" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="120" y1="463" x2="120" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="120" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="165" y1="463" x2="165" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="165" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text>
+<line x1="210" y1="463" x2="210" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="210" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">4초</text>
+<line x1="255" y1="463" x2="255" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="255" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">5초</text>
+<line x1="300" y1="463" x2="300" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="300" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">6초</text>
+<line x1="345" y1="463" x2="345" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="345" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">7초</text>
+<line x1="390" y1="463" x2="390" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="390" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">8초</text>
+<line x1="435" y1="463" x2="435" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="435" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">9초</text>
+<line x1="480" y1="463" x2="480" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="480" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">10초</text>
+<rect x="560" y="268" width="530" height="240" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="560" y="265" width="530" height="240" rx="12" fill="#fff" stroke="#E2E8F0" stroke-width="1.3"/>
+<text x="576" y="293" font-size="13" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">/fixed  run_in_threadpool</text>
+<text x="576" y="313" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">쓰레드풀로 넘김</text>
+<text x="1074" y="295" font-size="15" fill="#067647" font-weight="800" text-anchor="end" xml:space="preserve">1.04초</text>
+<rect x="580" y="327" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="340" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="353" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="366" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="379" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="392" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="405" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="418" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="431" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<rect x="580" y="444" width="45" height="10" rx="5" fill="#ECFDF3" stroke="#067647" stroke-width="1.2"/>
+<line x1="580" y1="467" x2="1030" y2="467" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="580" y1="463" x2="580" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="580" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="625" y1="463" x2="625" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="625" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="670" y1="463" x2="670" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="670" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="715" y1="463" x2="715" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="715" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text>
+<line x1="760" y1="463" x2="760" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="760" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">4초</text>
+<line x1="805" y1="463" x2="805" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="805" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">5초</text>
+<line x1="850" y1="463" x2="850" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="850" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">6초</text>
+<line x1="895" y1="463" x2="895" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="895" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">7초</text>
+<line x1="940" y1="463" x2="940" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="940" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">8초</text>
+<line x1="985" y1="463" x2="985" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="985" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">9초</text>
+<line x1="1030" y1="463" x2="1030" y2="471" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="1030" y="485" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">10초</text></svg><ul class="notes"><li><code>/blocking</code> 이 루프를 막는 동안에는 <b>다른 사람의 /async 요청도 함께 기다립니다</b> (<code>test_blocking_slows_down_other_endpoints</code>)</li></ul></section><section class="card" id="bench"><h2><span class="n">4</span>bench.py 전체 결과 (실측)</h2><p class="lead">순차 10개는 모두 10초 — 하나씩 보내면 서버 종류와 상관없습니다. 차이는 <b>동시 요청</b>에서 드러납니다.</p><svg viewBox="0 0 1100 300" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="290" y="10" width="258" height="36" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="419.0" y="33" font-size="13" fill="#0F172A" font-weight="800" text-anchor="middle" xml:space="preserve">순차 10개</text>
+<rect x="560" y="10" width="258" height="36" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="689.0" y="33" font-size="13" fill="#0F172A" font-weight="800" text-anchor="middle" xml:space="preserve">동시 10개</text>
+<rect x="830" y="10" width="258" height="36" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="959.0" y="33" font-size="13" fill="#0F172A" font-weight="800" text-anchor="middle" xml:space="preserve">동시 50개</text>
+<rect x="10" y="56" width="268" height="48" rx="8" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="78" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">/sync</text>
+<text x="24" y="96" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">def + time.sleep</text>
+<rect x="290" y="56" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="419.0" y="87" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.14초</text>
+<rect x="560" y="56" width="258" height="48" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="689.0" y="87" font-size="16" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.05초</text>
+<rect x="830" y="56" width="258" height="48" rx="8" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="959.0" y="87" font-size="16" fill="#B54708" font-weight="800" text-anchor="middle" xml:space="preserve">2.06초</text>
+<rect x="10" y="114" width="268" height="48" rx="8" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="136" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">/async</text>
+<text x="24" y="154" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">async def + await</text>
+<rect x="290" y="114" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="419.0" y="145" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.13초</text>
+<rect x="560" y="114" width="258" height="48" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="689.0" y="145" font-size="16" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.04초</text>
+<rect x="830" y="114" width="258" height="48" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="959.0" y="145" font-size="16" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.09초</text>
+<rect x="10" y="172" width="268" height="48" rx="8" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="194" font-size="13.5" fill="#B42318" font-weight="800" text-anchor="start" xml:space="preserve">/blocking</text>
+<text x="24" y="212" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">async def + time.sleep ❌</text>
+<rect x="290" y="172" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="419.0" y="203" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.13초</text>
+<rect x="560" y="172" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="689.0" y="203" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.05초</text>
+<rect x="830" y="172" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="959.0" y="203" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">50.17초</text>
+<rect x="10" y="230" width="268" height="48" rx="8" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="252" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">/fixed</text>
+<text x="24" y="270" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">run_in_threadpool</text>
+<rect x="290" y="230" width="258" height="48" rx="8" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="419.0" y="261" font-size="16" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">10.14초</text>
+<rect x="560" y="230" width="258" height="48" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="689.0" y="261" font-size="16" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">1.04초</text>
+<rect x="830" y="230" width="258" height="48" rx="8" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="959.0" y="261" font-size="16" fill="#B54708" font-weight="800" text-anchor="middle" xml:space="preserve">2.07초</text>
+<rect x="10" y="282" width="0" height="0" rx="0" fill="#fff" stroke="#fff" stroke-width="0"/></svg><ul class="notes"><li>동시 50개: /sync · /fixed 는 약 2초 (쓰레드풀 40개 한계 → 다음 그림), /async 는 쓰레드를 쓰지 않아 약 1초</li><li>/blocking 동시 50개 = 50초 — 운영 서버라면 장애</li></ul></section><section class="card" id="pool"><h2><span class="n">5</span>쓰레드풀 기본 40개 — 동시 50개면?</h2><p class="lead">def 엔드포인트는 요청 1개당 작업 쓰레드 1개를 씁니다. <code>run_in_threadpool</code> 도 같은 쓰레드풀을 나눠 씁니다.</p><svg viewBox="0 0 1100 270" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="13" width="530" height="250" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="10" y="10" width="530" height="250" rx="12" fill="#fff" stroke="#E2E8F0" stroke-width="1.3"/>
+<text x="26" y="36" font-size="13.5" fill="#2563EB" font-weight="800" text-anchor="start" xml:space="preserve">/sync · 동시 50개</text>
+<text x="524" y="36" font-size="15" fill="#2563EB" font-weight="800" text-anchor="end" xml:space="preserve">2.06초</text>
+<text x="26" y="74" font-size="11.5" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">0~1초</text>
+<rect x="100" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="121" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="142" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="163" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="184" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="205" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="226" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="247" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="268" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="289" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="310" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="331" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="352" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="373" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="394" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="415" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="436" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="457" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="478" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="499" y="60" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="100" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="121" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="142" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="163" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="184" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="205" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="226" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="247" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="268" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="289" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="310" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="331" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="352" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="373" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="394" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="415" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="436" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="457" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="478" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="499" y="81" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<text x="26" y="144" font-size="11.5" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">1~2초</text>
+<rect x="100" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="121" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="142" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="163" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="184" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="205" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="226" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="247" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="268" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<rect x="289" y="130" width="16" height="16" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+<text x="26" y="236" font-size="11.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">쓰레드 40개가 꽉 차서 10개는 1초 뒤에 처리</text>
+<rect x="560" y="13" width="530" height="250" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="560" y="10" width="530" height="250" rx="12" fill="#fff" stroke="#E2E8F0" stroke-width="1.3"/>
+<text x="576" y="36" font-size="13.5" fill="#7C3AED" font-weight="800" text-anchor="start" xml:space="preserve">/async · 동시 50개</text>
+<text x="1074" y="36" font-size="15" fill="#7C3AED" font-weight="800" text-anchor="end" xml:space="preserve">1.09초</text>
+<text x="576" y="74" font-size="11.5" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">0~1초</text>
+<rect x="650" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="671" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="692" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="713" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="734" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="755" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="776" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="797" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="818" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="839" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="860" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="881" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="902" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="923" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="944" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="965" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="986" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1007" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1028" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1049" y="60" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="650" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="671" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="692" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="713" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="734" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="755" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="776" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="797" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="818" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="839" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="860" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="881" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="902" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="923" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="944" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="965" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="986" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1007" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1028" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="1049" y="81" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="650" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="671" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="692" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="713" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="734" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="755" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="776" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="797" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="818" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<rect x="839" y="102" width="16" height="16" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1"/>
+<text x="576" y="236" font-size="11.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">쓰레드를 쓰지 않음 — 루프 하나가 50개를 번갈아 대기</text></svg></section><section class="card" id="todo"><h2><span class="n">✓</span>main.py TODO와 그림 연결</h2><p class="lead">그림의 각 부분이 학생용 main.py의 어느 TODO인지 표시했습니다.</p><div class="todo"><div><b>TODO 1</b> GET /sync → 그림 1·3</div><div><b>TODO 2</b> GET /async → 그림 1·3</div><div><b>TODO 3</b> GET /blocking ❌ → 그림 3</div><div><b>TODO 4</b> GET /fixed → 그림 3·5</div><div><b>TODO 5</b> bench.py 표 채우기 → 그림 4</div></div></section>
+<div class="pager"><a href="02_fastapi_async.html">← 02 FastAPI async</a><a href="index.html">목차</a><a href="04_external_api.html">04 외부 API 동시 호출 →</a></div>
+<footer>step_async/03_sync_vs_async</footer>
+</div></body></html>

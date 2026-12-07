@@ -1,0 +1,16 @@
+$kind: http-request
+name: 02 GET /me — access 사용
+description: "Authorization: Bearer {{access}}"
+url: "{{base_url}}/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{access}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+      pm.test("내 정보", () => pm.expect(pm.response.json()).to.eql({username: "alice", role: "user"}));
+    language: text/javascript
+order: 2000

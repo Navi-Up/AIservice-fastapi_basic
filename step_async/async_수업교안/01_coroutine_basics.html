@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코루틴 기본 — async / await / gather — 동작 원리</title><style>
+:root{--blue:#2563EB;--blue-l:#EFF6FF;--blue-b:#BFDBFE;--pur:#7C3AED;--pur-l:#F5F3FF;--pur-b:#DDD6FE;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0;--panel:#F8FAFC;--red:#B42318}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink)}
+body{font-family:'D2Coding','JetBrains Mono','Cascadia Code',Consolas,'Malgun Gothic','Apple SD Gothic Neo',monospace;line-height:1.6}
+.bar{height:5px;background:linear-gradient(90deg,var(--blue),var(--pur))}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 24px 48px}
+header .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.badge{background:var(--pur);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700}
+h1{font-size:26px;margin:0;letter-spacing:-.3px}
+.sub{color:var(--muted);margin:8px 0 14px;font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.chip{border:1px solid var(--blue-b);background:var(--blue-l);color:var(--blue);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.chip.p{border-color:var(--pur-b);background:var(--pur-l);color:var(--pur)}
+nav.toc{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+nav.toc a{color:var(--ink);text-decoration:none;font-size:13px;padding:4px 10px;border-radius:8px;background:#fff;border:1px solid var(--line)}
+nav.toc a:hover{border-color:var(--blue);color:var(--blue)}
+section.card{border:1px solid var(--line);border-radius:14px;padding:18px 18px 12px;margin:20px 0;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+section.card h2{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+section.card h2 .n{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;font-size:14px}
+.lead{color:#334155;margin:4px 0 12px;font-size:14px}
+svg{width:100%;height:auto;display:block;font-family:inherit}
+ul.notes{margin:10px 0 4px;padding-left:20px;font-size:13.5px;color:#334155}
+ul.notes li{margin:3px 0}
+code{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:.92em}
+.todo{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:6px}
+.todo div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;background:#fff}
+.todo b{color:var(--pur)}
+footer{margin-top:28px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+.pager{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}
+.pager a{color:var(--blue);text-decoration:none;font-weight:700}
+table.cmp{width:100%;border-collapse:collapse;font-size:13.5px}
+table.cmp th,table.cmp td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.cmp th{background:var(--panel)}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+a.c{display:block;border:1px solid var(--line);border-radius:14px;padding:16px;text-decoration:none;color:var(--ink);background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+a.c:hover{border-color:var(--blue)} a.c .b{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;margin-right:8px;font-weight:700}
+a.c small{display:block;color:var(--muted);margin-top:8px;font-size:12.5px}
+</style></head>
+<body><div class="bar"></div><div class="wrap">
+<header><div class="top"><span class="badge">비동기 · 01</span><h1>코루틴 기본 — async / await / gather</h1></div>
+<p class="sub">async 함수가 언제 실행되는지, 기다리는 동안 무엇이 일어나는지</p><div class="chips"><span class="chip">01_coroutine_basics/main.py</span><span class="chip p">pytest 8개</span><span class="chip">python main.py</span></div></header>
+<nav class="toc"><a href="#book">1. 예제 — await 하는 동안 루프에 양보</a><a href="#modes">2. 네 가지 실행 방식 — 아침 준비 (실측)</a><a href="#coro">3. async 함수를 await 없이 호출하면?</a><a href="#order">4. gather 결과 순서 — 끝난 순서가 아니라 넘긴 순서</a></nav>
+<section class="card" id="book"><h2><span class="n">1</span>예제 — await 하는 동안 루프에 양보</h2><p class="lead"><code>asyncio.gather(func1(), func2())</code> 실행 결과입니다. 1 + 2 = 3초가 아니라 <b>가장 긴 2초</b>에 끝납니다.</p><svg viewBox="0 0 1100 290" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><line x1="170" y1="250" x2="930" y2="250" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="170" y1="246" x2="170" y2="254" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="170" y="268" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="360.0" y1="246" x2="360.0" y2="254" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="360.0" y="268" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.5초</text>
+<line x1="550.0" y1="246" x2="550.0" y2="254" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="550.0" y="268" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="740.0" y1="246" x2="740.0" y2="254" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="740.0" y="268" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1.5초</text>
+<line x1="930.0" y1="246" x2="930.0" y2="254" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="930.0" y="268" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<text x="154" y="64" font-size="13.5" fill="#2563EB" font-weight="800" text-anchor="end" xml:space="preserve">func1()</text>
+<rect x="170" y="48" width="760" height="28" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="550.0" y="66.14" font-size="11.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await asyncio.sleep(2)</text>
+<circle cx="170" cy="62" r="9" fill="#2563EB"/>
+<text x="184" y="44" font-size="11" fill="#2563EB" font-weight="800" text-anchor="start" xml:space="preserve">Start</text>
+<circle cx="930" cy="62" r="9" fill="#2563EB"/>
+<text x="916" y="44" font-size="11" fill="#2563EB" font-weight="800" text-anchor="end" xml:space="preserve">End</text>
+<text x="154" y="134" font-size="13.5" fill="#7C3AED" font-weight="800" text-anchor="end" xml:space="preserve">func2()</text>
+<rect x="170" y="118" width="380" height="28" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="360.0" y="136.14" font-size="11.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">await asyncio.sleep(1)</text>
+<circle cx="170" cy="132" r="9" fill="#7C3AED"/>
+<text x="184" y="114" font-size="11" fill="#7C3AED" font-weight="800" text-anchor="start" xml:space="preserve">Start</text>
+<circle cx="550" cy="132" r="9" fill="#7C3AED"/>
+<text x="536" y="114" font-size="11" fill="#7C3AED" font-weight="800" text-anchor="end" xml:space="preserve">End</text>
+<text x="154" y="200" font-size="12" fill="#067647" font-weight="800" text-anchor="end" xml:space="preserve">이벤트 루프</text>
+<text x="371.4" y="205" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">할 일 없음 — 둘 다 대기 중</text>
+<text x="751.4" y="205" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">func1 대기 중</text>
+<circle cx="170" cy="200" r="6" fill="#067647"/>
+<text x="180" y="228" font-size="10.5" fill="#067647" font-weight="700" text-anchor="start" xml:space="preserve">func1 실행→양보, func2 실행→양보</text>
+<circle cx="550" cy="200" r="6" fill="#067647"/>
+<text x="560" y="228" font-size="10.5" fill="#067647" font-weight="700" text-anchor="start" xml:space="preserve">func2 재개 → End</text>
+<circle cx="930" cy="200" r="6" fill="#067647"/>
+<text x="920" y="228" font-size="10.5" fill="#067647" font-weight="700" text-anchor="end" xml:space="preserve">func1 재개 → End</text>
+<rect x="960" y="40" width="130" height="130" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="976" y="68" font-size="12.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">func1: Start</text>
+<text x="976" y="92" font-size="12.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">func2: Start</text>
+<text x="976" y="116" font-size="12.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">func2: End</text>
+<text x="976" y="140" font-size="12.5" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">func1: End</text>
+<text x="976" y="162" font-size="13" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">총 2.00초</text></svg></section><section class="card" id="modes"><h2><span class="n">2</span>네 가지 실행 방식 — 아침 준비 (실측)</h2><p class="lead"><code>python main.py</code> 실행 결과입니다. 결과 리스트는 네 방식 모두 <code>['물 끓이기 완료', '토스트 굽기 완료', '계란 삶기 완료']</code>로 같습니다.</p><svg viewBox="0 0 1100 600" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="14" width="1080" height="126" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="24" y="42" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">순차 await</text>
+<text x="24" y="62" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">run_sequential()</text>
+<text x="1074" y="42" font-size="16" fill="#B42318" font-weight="800" text-anchor="end" xml:space="preserve">6.01초</text>
+<rect x="230" y="32" width="375" height="24" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="417.5" y="47.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">물 끓이기 3초</text>
+<rect x="605" y="64" width="250" height="24" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="730.0" y="79.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">토스트 굽기 2초</text>
+<rect x="855" y="96" width="125" height="24" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="917.5" y="111.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">계란 삶기 1초</text>
+<rect x="10" y="154" width="1080" height="126" rx="10" fill="#fff" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="24" y="182" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">asyncio.gather</text>
+<text x="24" y="202" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">run_concurrent()</text>
+<text x="1074" y="182" font-size="16" fill="#067647" font-weight="800" text-anchor="end" xml:space="preserve">3.00초</text>
+<rect x="230" y="172" width="375" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="417.5" y="187.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">물 끓이기 3초</text>
+<rect x="230" y="204" width="250" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="355.0" y="219.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">토스트 굽기 2초</text>
+<rect x="230" y="236" width="125" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="292.5" y="251.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">계란 삶기 1초</text>
+<rect x="10" y="294" width="1080" height="126" rx="10" fill="#fff" stroke="#E2E8F0" stroke-width="1.1"/>
+<text x="24" y="322" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">asyncio.create_task</text>
+<text x="24" y="342" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">run_with_tasks()</text>
+<text x="1074" y="322" font-size="16" fill="#067647" font-weight="800" text-anchor="end" xml:space="preserve">3.00초</text>
+<rect x="230" y="312" width="375" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="417.5" y="327.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">물 끓이기 3초</text>
+<rect x="230" y="344" width="250" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="355.0" y="359.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">토스트 굽기 2초</text>
+<rect x="230" y="376" width="125" height="24" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="292.5" y="391.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">계란 삶기 1초</text>
+<text x="24" y="364" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="start" xml:space="preserve">등록 즉시 출발</text>
+<rect x="10" y="434" width="1080" height="126" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.1"/>
+<text x="24" y="462" font-size="13.5" fill="#B42318" font-weight="800" text-anchor="start" xml:space="preserve">❌ async 안의 time.sleep</text>
+<text x="24" y="482" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">run_blocking()</text>
+<text x="1074" y="462" font-size="16" fill="#B42318" font-weight="800" text-anchor="end" xml:space="preserve">6.01초</text>
+<rect x="230" y="452" width="375" height="24" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<text x="417.5" y="467.96" font-size="11" fill="#B42318" font-weight="700" text-anchor="middle" xml:space="preserve">물 끓이기 3초</text>
+<rect x="605" y="484" width="250" height="24" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<text x="730.0" y="499.96" font-size="11" fill="#B42318" font-weight="700" text-anchor="middle" xml:space="preserve">토스트 굽기 2초</text>
+<rect x="855" y="516" width="125" height="24" rx="5" fill="#FEF3F2" stroke="#B42318" stroke-width="1.2"/>
+<text x="917.5" y="531.96" font-size="11" fill="#B42318" font-weight="700" text-anchor="middle" xml:space="preserve">계란 삶기 1초</text>
+<text x="24" y="504" font-size="11" fill="#B42318" font-weight="700" text-anchor="start" xml:space="preserve">gather 로 묶었지만</text>
+<text x="24" y="522" font-size="11" fill="#B42318" font-weight="700" text-anchor="start" xml:space="preserve">하나씩 실행됨</text>
+<line x1="230" y1="580" x2="980" y2="580" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="230" y1="576" x2="230" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="230" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="355" y1="576" x2="355" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="355" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="480" y1="576" x2="480" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="480" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="605" y1="576" x2="605" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="605" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text>
+<line x1="730" y1="576" x2="730" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="730" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">4초</text>
+<line x1="855" y1="576" x2="855" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="855" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">5초</text>
+<line x1="980" y1="576" x2="980" y2="584" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="980" y="598" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">6초</text></svg><ul class="notes"><li>순차 await: 하나가 끝나야 다음 시작 → <b>합계</b> 3 + 2 + 1 = 6초</li><li>gather · create_task: 한꺼번에 시작 → <b>가장 긴 것</b> 3초</li><li>blocking_cook 은 <code>await</code> 없이 <code>time.sleep</code> → 루프가 멈춰 다른 코루틴이 못 움직임 → 6초</li></ul></section><section class="card" id="coro"><h2><span class="n">3</span>async 함수를 await 없이 호출하면?</h2><p class="lead"><code>coroutine_is_not_run()</code> 이 확인하는 내용입니다.</p><svg viewBox="0 0 1100 220" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="73" width="250" height="70" rx="10" fill="#1E293B" opacity="0.05"/>
+<rect x="10" y="70" width="250" height="70" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.4"/>
+<text x="135" y="100" font-size="12.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">cook("호출만 함", 0)</text>
+<text x="135" y="122" font-size="11" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">'시작' 출력도 안 됨</text>
+<path d="M264,105 L316,105" fill="none" stroke="#475569" stroke-width="1.7" marker-end="url(#ah-gray)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="322" y="73" width="220" height="70" rx="10" fill="#1E293B" opacity="0.05"/>
+<rect x="322" y="70" width="220" height="70" rx="10" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.4"/>
+<text x="432" y="100" font-size="13.5" fill="#7C3AED" font-weight="800" text-anchor="middle" xml:space="preserve">코루틴 객체</text>
+<text x="432" y="122" font-size="11" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">type → 'coroutine'</text>
+<path d="M546,105 L580,105 L580,40 L612,40" fill="none" stroke="#067647" stroke-width="1.7" marker-end="url(#ah-green)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="618" y="12" width="470" height="56" rx="10" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="636" y="46" font-size="13" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">await coro</text>
+<text x="800" y="46" font-size="12" fill="#0F172A" font-weight="400" text-anchor="start" xml:space="preserve">→ 실행됨 · return 값을 받음</text>
+<path d="M546,105 L580,105 L580,110 L612,110" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#ah-blue)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="618" y="82" width="470" height="56" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="636" y="116" font-size="13" fill="#2563EB" font-weight="800" text-anchor="start" xml:space="preserve">coro.close()</text>
+<text x="800" y="116" font-size="12" fill="#0F172A" font-weight="400" text-anchor="start" xml:space="preserve">→ 실행하지 않고 정리 (TODO 6)</text>
+<path d="M546,105 L580,105 L580,180 L612,180" fill="none" stroke="#B42318" stroke-width="1.7" marker-end="url(#ah-red)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="618" y="152" width="470" height="56" rx="10" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.2"/>
+<text x="636" y="186" font-size="13" fill="#B42318" font-weight="800" text-anchor="start" xml:space="preserve">아무것도 안 함</text>
+<text x="800" y="186" font-size="12" fill="#0F172A" font-weight="400" text-anchor="start" xml:space="preserve">→ RuntimeWarning: never awaited</text></svg></section><section class="card" id="order"><h2><span class="n">4</span>gather 결과 순서 — 끝난 순서가 아니라 넘긴 순서</h2><p class="lead">그래서 <code>user, orders, points = await asyncio.gather(...)</code> 처럼 바로 풀어서 받을 수 있습니다 (02 단계).</p><svg viewBox="0 0 1100 230" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><text x="20" y="26" font-size="12.5" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">넘긴 순서</text>
+<rect x="20" y="38" width="80" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="60" y="66" font-size="12.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">A 0.3초</text>
+<rect x="112" y="38" width="80" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="152" y="66" font-size="12.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">B 0.2초</text>
+<rect x="204" y="38" width="80" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="244" y="66" font-size="12.5" fill="#2563EB" font-weight="800" text-anchor="middle" xml:space="preserve">C 0.1초</text>
+<path d="M300,60 L360,60" fill="none" stroke="#475569" stroke-width="1.7" marker-end="url(#ah-gray)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="303.3" y="37.5" width="53.4" height="17.5" rx="4" fill="#fff"/>
+<text x="330" y="50" font-size="11.5" fill="#475569" font-weight="700" text-anchor="middle" xml:space="preserve">gather</text>
+<line x1="380" y1="140" x2="680.0" y2="140" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="380" y1="136" x2="380" y2="144" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="380" y="158" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="480.0" y1="136" x2="480.0" y2="144" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="480.0" y="158" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.1초</text>
+<line x1="580.0" y1="136" x2="580.0" y2="144" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="580.0" y="158" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.2초</text>
+<line x1="680.0" y1="136" x2="680.0" y2="144" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="680.0" y="158" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.3초</text>
+<rect x="380" y="34" width="300.0" height="22" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="530.0" y="48.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">A</text>
+<text x="688.0" y="50" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">3번째로 끝남</text>
+<rect x="380" y="64" width="200.0" height="22" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="480.0" y="78.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">B</text>
+<text x="588.0" y="80" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">2번째로 끝남</text>
+<rect x="380" y="94" width="100.0" height="22" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="430.0" y="108.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">C</text>
+<text x="488.0" y="110" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">1번째로 끝남</text>
+<text x="20" y="190" font-size="12.5" fill="#64748B" font-weight="700" text-anchor="start" xml:space="preserve">끝난 순서</text>
+<text x="120" y="190" font-size="13" fill="#64748B" font-weight="800" text-anchor="start" xml:space="preserve">C → B → A</text>
+<text x="380" y="190" font-size="12.5" fill="#067647" font-weight="700" text-anchor="start" xml:space="preserve">결과 리스트</text>
+<rect x="490" y="170" width="110" height="32" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="545" y="191" font-size="12.5" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">'A 완료'</text>
+<rect x="610" y="170" width="110" height="32" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="665" y="191" font-size="12.5" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">'B 완료'</text>
+<rect x="730" y="170" width="110" height="32" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.2"/>
+<text x="785" y="191" font-size="12.5" fill="#067647" font-weight="800" text-anchor="middle" xml:space="preserve">'C 완료'</text>
+<text x="860" y="191" font-size="12" fill="#067647" font-weight="700" text-anchor="start" xml:space="preserve">← 넘긴 순서 그대로</text></svg></section><section class="card" id="todo"><h2><span class="n">✓</span>main.py TODO와 그림 연결</h2><p class="lead">그림의 각 부분이 학생용 main.py의 어느 TODO인지 표시했습니다.</p><div class="todo"><div><b>TODO 1</b> cook → 그림 2</div><div><b>TODO 2</b> run_sequential → 그림 2 순차</div><div><b>TODO 3</b> run_concurrent → 그림 2·4</div><div><b>TODO 4</b> run_with_tasks → 그림 2</div><div><b>TODO 5</b> blocking_cook → 그림 2 ❌</div><div><b>TODO 6</b> coroutine_is_not_run → 그림 3</div></div></section>
+<div class="pager"><a href="index.html">← 전체 목차</a><a href="index.html">목차</a><a href="02_fastapi_async.html">02 FastAPI async →</a></div>
+<footer>step_async/01_coroutine_basics</footer>
+</div></body></html>

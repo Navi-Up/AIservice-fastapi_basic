@@ -1,0 +1,17 @@
+$kind: http-request
+name: 04 POST /refresh — access를 넣음 (실패)
+description: access 토큰으로는 재발급할 수 없음
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{access}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Invalid token type", () => pm.expect(pm.response.json().detail).to.eql("Invalid token type"));
+    language: text/javascript
+order: 4000

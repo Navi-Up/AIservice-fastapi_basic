@@ -1,0 +1,24 @@
+$kind: http-request
+name: 01 POST /token — 정상 로그인
+description: access + refresh 발급 → 컬렉션 변수 access, refresh 에 자동 저장
+url: "{{base_url}}/token"
+method: POST
+body:
+  type: urlencoded
+  content:
+    username: alice
+    password: password
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("access", b.access_token);
+        pm.collectionVariables.set("refresh", b.refresh_token);
+      }
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+      pm.test("응답 키 4개", () => pm.expect(Object.keys(pm.response.json()).sort()).to.eql(["access_token","expires_in","refresh_token","token_type"]));
+      pm.test("token_type = bearer", () => pm.expect(pm.response.json().token_type).to.eql("bearer"));
+      pm.test("expires_in = access 수명(초)", () => pm.expect(pm.response.json().expires_in).to.be.above(0));
+    language: text/javascript
+order: 1000

@@ -1,0 +1,16 @@
+$kind: http-request
+name: 03 GET /me — refresh로 호출 (실패)
+description: refresh 토큰으로 API 를 호출하면 type 검사에서 막힘
+url: "{{base_url}}/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{refresh}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Invalid token type", () => pm.expect(pm.response.json().detail).to.eql("Invalid token type"));
+    language: text/javascript
+order: 3000

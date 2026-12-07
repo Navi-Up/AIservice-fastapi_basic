@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FastAPI 비동기 엔드포인트 — 마이페이지 — 동작 원리</title><style>
+:root{--blue:#2563EB;--blue-l:#EFF6FF;--blue-b:#BFDBFE;--pur:#7C3AED;--pur-l:#F5F3FF;--pur-b:#DDD6FE;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0;--panel:#F8FAFC;--red:#B42318}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink)}
+body{font-family:'D2Coding','JetBrains Mono','Cascadia Code',Consolas,'Malgun Gothic','Apple SD Gothic Neo',monospace;line-height:1.6}
+.bar{height:5px;background:linear-gradient(90deg,var(--blue),var(--pur))}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 24px 48px}
+header .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.badge{background:var(--pur);color:#fff;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:700}
+h1{font-size:26px;margin:0;letter-spacing:-.3px}
+.sub{color:var(--muted);margin:8px 0 14px;font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.chip{border:1px solid var(--blue-b);background:var(--blue-l);color:var(--blue);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.chip.p{border-color:var(--pur-b);background:var(--pur-l);color:var(--pur)}
+nav.toc{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+nav.toc a{color:var(--ink);text-decoration:none;font-size:13px;padding:4px 10px;border-radius:8px;background:#fff;border:1px solid var(--line)}
+nav.toc a:hover{border-color:var(--blue);color:var(--blue)}
+section.card{border:1px solid var(--line);border-radius:14px;padding:18px 18px 12px;margin:20px 0;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+section.card h2{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+section.card h2 .n{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;font-size:14px}
+.lead{color:#334155;margin:4px 0 12px;font-size:14px}
+svg{width:100%;height:auto;display:block;font-family:inherit}
+ul.notes{margin:10px 0 4px;padding-left:20px;font-size:13.5px;color:#334155}
+ul.notes li{margin:3px 0}
+code{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:.92em}
+.todo{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:6px}
+.todo div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;background:#fff}
+.todo b{color:var(--pur)}
+footer{margin-top:28px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+.pager{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}
+.pager a{color:var(--blue);text-decoration:none;font-weight:700}
+table.cmp{width:100%;border-collapse:collapse;font-size:13.5px}
+table.cmp th,table.cmp td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.cmp th{background:var(--panel)}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+a.c{display:block;border:1px solid var(--line);border-radius:14px;padding:16px;text-decoration:none;color:var(--ink);background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.04)}
+a.c:hover{border-color:var(--blue)} a.c .b{background:var(--blue);color:#fff;border-radius:8px;padding:0 8px;margin-right:8px;font-weight:700}
+a.c small{display:block;color:var(--muted);margin-top:8px;font-size:12.5px}
+</style></head>
+<body><div class="bar"></div><div class="wrap">
+<header><div class="top"><span class="badge">비동기 · 02</span><h1>FastAPI 비동기 엔드포인트 — 마이페이지</h1></div>
+<p class="sub">async def 엔드포인트에서 await 로 기다리고, 독립적인 조회는 gather 로 동시에</p><div class="chips"><span class="chip">02_fastapi_async/main.py</span><span class="chip p">pytest 8개</span><span class="chip">uvicorn main:app --reload</span></div></header>
+<nav class="toc"><a href="#root">1. 예제 — 기다리는 동안 다른 요청 처리</a><a href="#mypage">2. 마이페이지 — 순차 await vs gather (실측)</a><a href="#notfound">3. 없는 회원 /mypage/99 — 두 방식의 차이</a><a href="#when">4. 언제 gather 를 쓸까?</a></nav>
+<section class="card" id="root"><h2><span class="n">1</span>예제 — 기다리는 동안 다른 요청 처리</h2><p class="lead"><code>GET /</code> 는 2초 걸리는 <code>await fetch_data()</code> 를 기다립니다. 5명이 동시에 요청하면?</p><svg viewBox="0 0 1100 330" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><text x="186" y="40" font-size="12" fill="#2563EB" font-weight="700" text-anchor="end" xml:space="preserve">사용자 1  GET /</text>
+<rect x="200" y="24" width="400" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="400.0" y="40.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await fetch_data()  — 2초 대기 (루프에 양보)</text>
+<text x="610" y="42" font-size="12" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">200</text>
+<text x="186" y="80" font-size="12" fill="#2563EB" font-weight="700" text-anchor="end" xml:space="preserve">사용자 2  GET /</text>
+<rect x="200" y="64" width="400" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="400.0" y="80.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await fetch_data()  — 2초 대기 (루프에 양보)</text>
+<text x="610" y="82" font-size="12" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">200</text>
+<text x="186" y="120" font-size="12" fill="#2563EB" font-weight="700" text-anchor="end" xml:space="preserve">사용자 3  GET /</text>
+<rect x="200" y="104" width="400" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="400.0" y="120.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await fetch_data()  — 2초 대기 (루프에 양보)</text>
+<text x="610" y="122" font-size="12" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">200</text>
+<text x="186" y="160" font-size="12" fill="#2563EB" font-weight="700" text-anchor="end" xml:space="preserve">사용자 4  GET /</text>
+<rect x="200" y="144" width="400" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="400.0" y="160.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await fetch_data()  — 2초 대기 (루프에 양보)</text>
+<text x="610" y="162" font-size="12" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">200</text>
+<text x="186" y="200" font-size="12" fill="#2563EB" font-weight="700" text-anchor="end" xml:space="preserve">사용자 5  GET /</text>
+<rect x="200" y="184" width="400" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="400.0" y="200.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await fetch_data()  — 2초 대기 (루프에 양보)</text>
+<text x="610" y="202" font-size="12" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">200</text>
+<text x="660" y="70" font-size="14" fill="#067647" font-weight="800" text-anchor="start" xml:space="preserve">5개 모두 약 2.07초 (실측)</text>
+<text x="660" y="96" font-size="12" fill="#0F172A" font-weight="400" text-anchor="start" xml:space="preserve">→ 대기가 겹침</text>
+<text x="660" y="140" font-size="12" fill="#B42318" font-weight="700" text-anchor="start" xml:space="preserve">만약 블로킹이었다면</text>
+<text x="660" y="164" font-size="14" fill="#B42318" font-weight="800" text-anchor="start" xml:space="preserve">2초 × 5 = 10초</text>
+<line x1="200" y1="240" x2="600" y2="240" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="200" y1="236" x2="200" y2="244" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="200" y="258" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="300.0" y1="236" x2="300.0" y2="244" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="300.0" y="258" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.5초</text>
+<line x1="400.0" y1="236" x2="400.0" y2="244" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="400.0" y="258" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="500.0" y1="236" x2="500.0" y2="244" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="500.0" y="258" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1.5초</text>
+<line x1="600.0" y1="236" x2="600.0" y2="244" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="600.0" y="258" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<rect x="10" y="270" width="1080" height="50" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="26" y="300" font-size="12.5" text-anchor="start" xml:space="preserve"><tspan fill="#0F172A" font-weight="400">await 하는 동안 이 요청은 기다리지만, </tspan><tspan fill="#7C3AED" font-weight="800">서버(이벤트 루프)는 다른 사용자의 요청을 처리</tspan></text></svg><ul class="notes"><li><code>test_server_handles_other_requests_while_waiting</code> 가 이 동작을 채점합니다 (0.2초 × 5 → 약 0.2초)</li></ul></section><section class="card" id="mypage"><h2><span class="n">2</span>마이페이지 — 순차 await vs gather (실측)</h2><p class="lead">회원 · 주문 · 포인트는 서로의 결과가 필요 없는 <b>독립적인 조회</b>입니다 (각 DB_DELAY = 1초).</p><svg viewBox="0 0 1100 330" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="10" width="1080" height="130" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="40" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">순차 await</text>
+<text x="24" y="60" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">GET /mypage/1/sequential</text>
+<rect x="230" y="28" width="230" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="345.0" y="44.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await get_user()  회원 정보</text>
+<rect x="460" y="62" width="230" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="575.0" y="78.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await get_orders()  주문 목록</text>
+<rect x="690" y="96" width="230" height="26" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="805.0" y="112.96" font-size="11" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">await get_points()  포인트</text>
+<text x="1074" y="42" font-size="15" fill="#B42318" font-weight="800" text-anchor="end" xml:space="preserve">elapsed 3.0</text>
+<text x="1074" y="64" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="end" xml:space="preserve">(실측)</text>
+<rect x="10" y="154" width="1080" height="130" rx="10" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="184" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">asyncio.gather</text>
+<text x="24" y="204" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">GET /mypage/1</text>
+<rect x="230" y="172" width="230" height="26" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="345.0" y="188.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">await get_user()  회원 정보</text>
+<rect x="230" y="206" width="230" height="26" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="345.0" y="222.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">await get_orders()  주문 목록</text>
+<rect x="230" y="240" width="230" height="26" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="345.0" y="256.96" font-size="11" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">await get_points()  포인트</text>
+<text x="1074" y="186" font-size="15" fill="#067647" font-weight="800" text-anchor="end" xml:space="preserve">elapsed 1.0</text>
+<text x="1074" y="208" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="end" xml:space="preserve">(실측)</text>
+<line x1="230" y1="302" x2="920" y2="302" stroke="#CBD5E1" stroke-width="1.2"/>
+<line x1="230" y1="298" x2="230" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="230" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0초</text>
+<line x1="345.0" y1="298" x2="345.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="345.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">0.5초</text>
+<line x1="460.0" y1="298" x2="460.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="460.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1초</text>
+<line x1="575.0" y1="298" x2="575.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="575.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">1.5초</text>
+<line x1="690.0" y1="298" x2="690.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="690.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2초</text>
+<line x1="805.0" y1="298" x2="805.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="805.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">2.5초</text>
+<line x1="920.0" y1="298" x2="920.0" y2="306" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="920.0" y="320" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">3초</text></svg><ul class="notes"><li>gather 의 결과는 넘긴 순서대로 → <code>user, orders, points = await asyncio.gather(...)</code> 로 바로 풀어 받음</li></ul></section><section class="card" id="notfound"><h2><span class="n">3</span>없는 회원 /mypage/99 — 두 방식의 차이</h2><p class="lead">응답 시간은 둘 다 약 1초로 같지만, gather 는 <b>필요 없는 조회까지</b> 실행합니다.</p><svg viewBox="0 0 1100 222" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="10" width="1080" height="98" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="40" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">순차 await</text>
+<text x="24" y="60" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">GET /mypage/99</text>
+<rect x="230" y="20" width="230" height="22" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="345.0" y="34.78" font-size="10.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">get_user → None</text>
+<rect x="480" y="34" width="70" height="28" rx="6" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.1"/>
+<text x="515" y="53" font-size="13" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">404</text>
+<text x="564" y="53" font-size="12" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">1.00초 (실측)</text>
+<text x="564" y="76" font-size="11.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">user 가 없으면 바로 404 — 나머지 조회 안 함</text>
+<rect x="10" y="118" width="1080" height="98" rx="10" fill="#fff" stroke="#E2E8F0" stroke-width="1"/>
+<text x="24" y="148" font-size="13.5" fill="#0F172A" font-weight="800" text-anchor="start" xml:space="preserve">asyncio.gather</text>
+<text x="24" y="168" font-size="11" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">GET /mypage/99</text>
+<rect x="230" y="128" width="230" height="22" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="345.0" y="142.78" font-size="10.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">get_user → None</text>
+<rect x="230" y="156" width="230" height="22" rx="5" fill="#fff" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="345.0" y="170.78" font-size="10.5" fill="#94A3B8" font-weight="700" text-anchor="middle" xml:space="preserve">get_orders (불필요)</text>
+<rect x="230" y="184" width="230" height="22" rx="5" fill="#fff" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="345.0" y="198.78" font-size="10.5" fill="#94A3B8" font-weight="700" text-anchor="middle" xml:space="preserve">get_points (불필요)</text>
+<rect x="480" y="142" width="70" height="28" rx="6" fill="#FEF3F2" stroke="#FECDCA" stroke-width="1.1"/>
+<text x="515" y="161" font-size="13" fill="#B42318" font-weight="800" text-anchor="middle" xml:space="preserve">404</text>
+<text x="564" y="161" font-size="12" fill="#0F172A" font-weight="700" text-anchor="start" xml:space="preserve">1.00초 (실측)</text>
+<text x="564" y="184" font-size="11.5" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">3개를 다 조회한 뒤 404 — 시간은 같지만 DB 조회 2번 낭비</text></svg></section><section class="card" id="when"><h2><span class="n">4</span>언제 gather 를 쓸까?</h2><p class="lead">서로의 결과가 필요 없는 작업만 동시에 실행할 수 있습니다.</p><svg viewBox="0 0 1100 220" role="img" xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/></marker><marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/></marker><marker id="ah-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker><marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B42318"/></marker><marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#067647"/></marker><marker id="ah-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B54708"/></marker></defs><rect x="10" y="13" width="530" height="200" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="10" y="10" width="530" height="200" rx="12" fill="#fff" stroke="#DDD6FE" stroke-width="1.4"/>
+<text x="28" y="38" font-size="14" fill="#7C3AED" font-weight="800" text-anchor="start" xml:space="preserve">✓ 독립적 → gather</text>
+<rect x="40" y="64" width="140" height="40" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.1"/>
+<text x="110" y="89" font-size="12.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">회원 정보</text>
+<path d="M110,108 L275,146" fill="none" stroke="#7C3AED" stroke-width="1.7" marker-end="url(#ah-purple)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="202" y="64" width="140" height="40" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.1"/>
+<text x="272" y="89" font-size="12.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">주문 목록</text>
+<path d="M272,108 L275,146" fill="none" stroke="#7C3AED" stroke-width="1.7" marker-end="url(#ah-purple)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="364" y="64" width="140" height="40" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.1"/>
+<text x="434" y="89" font-size="12.5" fill="#7C3AED" font-weight="700" text-anchor="middle" xml:space="preserve">포인트</text>
+<path d="M434,108 L275,146" fill="none" stroke="#7C3AED" stroke-width="1.7" marker-end="url(#ah-purple)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="200" y="150" width="150" height="40" rx="8" fill="#ECFDF3" stroke="#ABEFC6" stroke-width="1.1"/>
+<text x="275" y="175" font-size="12.5" fill="#067647" font-weight="700" text-anchor="middle" xml:space="preserve">응답 조립</text>
+<rect x="560" y="13" width="530" height="200" rx="12" fill="#1E293B" opacity="0.05"/>
+<rect x="560" y="10" width="530" height="200" rx="12" fill="#fff" stroke="#BFDBFE" stroke-width="1.4"/>
+<text x="578" y="38" font-size="14" fill="#2563EB" font-weight="800" text-anchor="start" xml:space="preserve">앞 결과가 필요 → 순차 await</text>
+<rect x="590" y="70" width="136" height="56" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.1"/>
+<text x="658" y="94" font-size="12.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">회원</text>
+<text x="658" y="114" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">user_id</text>
+<path d="M730,98 L750,98" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#ah-blue)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="756" y="70" width="136" height="56" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.1"/>
+<text x="824" y="94" font-size="12.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">소속 팀</text>
+<text x="824" y="114" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">user.team_id</text>
+<path d="M896,98 L916,98" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#ah-blue)" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="922" y="70" width="136" height="56" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.1"/>
+<text x="990" y="94" font-size="12.5" fill="#2563EB" font-weight="700" text-anchor="middle" xml:space="preserve">팀 공지</text>
+<text x="990" y="114" font-size="10.5" fill="#64748B" font-weight="400" text-anchor="middle" xml:space="preserve">team.id</text>
+<text x="578" y="166" font-size="12" fill="#0F172A" font-weight="400" text-anchor="start" xml:space="preserve">팀을 알아야 공지를 조회할 수 있음</text>
+<text x="578" y="188" font-size="12" fill="#64748B" font-weight="400" text-anchor="start" xml:space="preserve">→ 동시에 시작할 수 없음</text></svg></section><section class="card" id="todo"><h2><span class="n">✓</span>main.py TODO와 그림 연결</h2><p class="lead">그림의 각 부분이 학생용 main.py의 어느 TODO인지 표시했습니다.</p><div class="todo"><div><b>TODO 1</b> fetch_data → 그림 1</div><div><b>TODO 2</b> GET / → 그림 1</div><div><b>TODO 3</b> get_user → 그림 2</div><div><b>TODO 4</b> /mypage/{id}/sequential → 그림 2·3</div><div><b>TODO 5</b> /mypage/{id} (gather) → 그림 2·3</div><div><b>TODO 6</b> Postman 비교 → 그림 2</div></div></section>
+<div class="pager"><a href="01_coroutine_basics.html">← 01 코루틴 기본</a><a href="index.html">목차</a><a href="03_sync_vs_async.html">03 def vs async def →</a></div>
+<footer>step_async/02_fastapi_async</footer>
+</div></body></html>

@@ -1,0 +1,8 @@
+# 비동기 처리 실습 (step_async) — 검증 버전 고정
+fastapi==0.162.5
+pydantic==2.14.4
+uvicorn==0.54.0
+httpx==0.28.1                 # 04·05 외부 API 호출(AsyncClient) + 테스트(ASGITransport) + 03/bench.py
+pytest==9.2.0                 # 자동 채점
+requests==2.34.2              # 03/client_compare.py (교재 코드 — 동기 HTTP 클라이언트)
+aiohttp==3.14.5               # 03/client_compare.py (교재 코드 — 비동기 HTTP 클라이언트)

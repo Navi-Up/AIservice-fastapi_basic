@@ -1,0 +1,17 @@
+$kind: http-request
+name: W4 POST /refresh — refresh 만료 (REFRESH_TOKEN_EXPIRE 뒤에 Send)
+description: W1 을 다시 보낸 뒤 refresh 수명(현재 설정 10분) 동안 아무 요청도 하지 말고 기다렸다가 Send
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Refresh token has expired", () => pm.expect(pm.response.json().detail).to.eql("Refresh token has expired"));
+    language: text/javascript
+order: 4000

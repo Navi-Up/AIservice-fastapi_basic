@@ -1,0 +1,17 @@
+$kind: http-request
+name: 09 POST /logout — 로그아웃
+description: 이 로그인(family)의 refresh 전부 폐기
+url: "{{base_url}}/logout"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+      pm.test("logged out", () => pm.expect(pm.response.json()).to.eql({message: "logged out"}));
+    language: text/javascript
+order: 9000

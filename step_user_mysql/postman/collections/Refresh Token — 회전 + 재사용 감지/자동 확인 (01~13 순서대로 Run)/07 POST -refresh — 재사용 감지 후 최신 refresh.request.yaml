@@ -1,0 +1,23 @@
+$kind: http-request
+name: 07 POST /refresh — 재사용 감지 후 최신 refresh
+description: 정상 사용자의 최신 토큰도 함께 폐기됨 → 다시 로그인 필요
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("old_refresh", pm.collectionVariables.get("refresh"));   // 옛 것 보관 (재사용 실험용)
+        pm.collectionVariables.set("access", b.access_token);                              // 새 access
+        pm.collectionVariables.set("refresh", b.refresh_token);                            // 새 refresh 로 교체
+      }
+      pm.test("상태 코드 401", () => pm.response.to.have.status(401));
+      pm.test("detail = Refresh token revoked", () => pm.expect(pm.response.json().detail).to.eql("Refresh token revoked"));
+    language: text/javascript
+order: 7000

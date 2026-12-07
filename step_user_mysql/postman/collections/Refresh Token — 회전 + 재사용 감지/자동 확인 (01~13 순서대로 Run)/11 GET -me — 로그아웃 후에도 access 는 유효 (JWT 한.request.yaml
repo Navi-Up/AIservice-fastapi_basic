@@ -1,0 +1,14 @@
+$kind: http-request
+name: 11 GET /me — 로그아웃 후에도 access 는 유효 (JWT 한계)
+description: access 는 서버에 저장하지 않으므로 만료(ACCESS_TOKEN_EXPIRE)까지는 200
+url: "{{base_url}}/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{access}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 11000

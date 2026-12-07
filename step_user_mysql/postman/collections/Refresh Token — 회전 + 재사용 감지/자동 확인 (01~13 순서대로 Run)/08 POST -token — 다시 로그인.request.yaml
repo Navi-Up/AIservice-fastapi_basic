@@ -1,0 +1,21 @@
+$kind: http-request
+name: 08 POST /token — 다시 로그인
+description: 로그아웃 실습을 위해 새로 로그인 (새 family)
+url: "{{base_url}}/token"
+method: POST
+body:
+  type: urlencoded
+  content:
+    username: alice
+    password: password
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("access", b.access_token);
+        pm.collectionVariables.set("refresh", b.refresh_token);
+      }
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 8000

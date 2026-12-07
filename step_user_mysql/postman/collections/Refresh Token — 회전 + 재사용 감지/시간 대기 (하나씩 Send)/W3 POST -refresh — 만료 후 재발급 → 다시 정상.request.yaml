@@ -1,0 +1,22 @@
+$kind: http-request
+name: W3 POST /refresh — 만료 후 재발급 → 다시 정상
+description: access 가 만료돼도 refresh 로 다시 로그인 없이 새 토큰 발급
+url: "{{base_url}}/refresh"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"refresh_token": "{{refresh}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("old_refresh", pm.collectionVariables.get("refresh"));   // 옛 것 보관 (재사용 실험용)
+        pm.collectionVariables.set("access", b.access_token);                              // 새 access
+        pm.collectionVariables.set("refresh", b.refresh_token);                            // 새 refresh 로 교체
+      }
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 3000

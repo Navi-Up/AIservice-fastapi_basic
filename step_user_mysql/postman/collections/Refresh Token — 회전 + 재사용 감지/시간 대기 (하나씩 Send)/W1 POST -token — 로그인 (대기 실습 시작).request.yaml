@@ -1,0 +1,21 @@
+$kind: http-request
+name: W1 POST /token — 로그인 (대기 실습 시작)
+description: 이 요청 뒤에 시간을 기다린 다음 W2, W3, W4 를 보냅니다.
+url: "{{base_url}}/token"
+method: POST
+body:
+  type: urlencoded
+  content:
+    username: alice
+    password: password
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const b = pm.response.json();
+        pm.collectionVariables.set("access", b.access_token);
+        pm.collectionVariables.set("refresh", b.refresh_token);
+      }
+      pm.test("상태 코드 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 1000
