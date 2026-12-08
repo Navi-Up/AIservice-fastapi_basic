@@ -1,5 +1,5 @@
 # =====================================================================
-#  [쓰레드 01] 쓰레드 기본 — 만들기 · 시작 · 기다리기  (학생용)
+#  [쓰레드 01] 쓰레드 기본 — 만들기 · 시작 · 기다리기
 # =====================================================================
 #  🎯 목표
 #    - threading.Thread로 쓰레드를 만들고 start() / join() 할 수 있다.
@@ -27,7 +27,9 @@ def download(name: str, seconds: float) -> None:
 print("[1] 순차 실행")
 start = time.perf_counter()
 # TODO 1: download("파일A", 1), download("파일B", 1), download("파일C", 1)을 차례로 호출
-
+download("파일A", 1)
+download("파일B", 1)
+download("파일C", 1)
 print(f"  ⏱ 걸린 시간: {time.perf_counter() - start:.2f}초\n")
 
 
@@ -42,8 +44,14 @@ threads = []
 #                        ↑ 함수 이름만! download() 처럼 괄호를 붙이면 메인에서 바로 실행됨
 #   t.start()
 #   threads.append(t)
+for name in ["파일A", "파일B", "파일C"]:
+    t = threading.Thread(target=download, args=(name, 1), name=f"worker-{name}")
+    t.start()
+    threads.append(t)
 
 # TODO 2-2: threads의 모든 쓰레드를 join() — 끝날 때까지 기다리기
+for t in threads:
+    t.join()
 
 print(f"  ⏱ 걸린 시간: {time.perf_counter() - start:.2f}초\n")
 
@@ -55,7 +63,11 @@ print("[3] join 없이 실행")
 # TODO 3: download("파일D", 0.5)를 쓰레드로 start() 한 다음,
 #         join() 하기 전에 print("  메인: 할 일 끝!") 을 먼저 실행해 보세요.
 #         출력 순서를 확인한 뒤 마지막에 join() 하기
-
+t = threading.Thread(target=download, args=("파일D", 0.5), name="worker-D")
+t.start()
+print("  메인: 할 일 끝! worker-D  일하는중")
+# t.join()
+print("메인 이제 정말 끝!")
 
 # ---------------------------------------------------------------------
 # 🤔 생각해 보기

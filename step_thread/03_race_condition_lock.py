@@ -1,5 +1,5 @@
 # =====================================================================
-#  [쓰레드 03] 경쟁 상태(Race Condition)와 Lock  (학생용)
+#  [쓰레드 03] 경쟁 상태(Race Condition)와 Lock
 # =====================================================================
 #  📌 시나리오: 잔액 100원 통장에서 5명이 동시에 100원씩 출금
 #     올바른 결과: 1명만 성공, 잔액 0원
@@ -26,12 +26,21 @@ class BankAccount:
         #   ② time.sleep(0.01)          ← 은행 처리 시간 (이 사이에 다른 쓰레드가 끼어듦)
         #   ③ self.balance -= amount → True 반환
         #   잔액 부족이면 False
-        pass
+        if self.balance >= amount:
+            time.sleep(0.01)
+            self.balance -= amount
+            return True
+        return False
 
     def withdraw_safe(self, amount: int) -> bool:
         # TODO 2: TODO 1과 같은 코드를 with self.lock: 블록 안에 넣기
         #   with 블록 = 들어갈 때 acquire(), 나올 때 release() (에러가 나도 자동 해제)
-        pass
+        with self.lock:
+            if self.balance >= amount:
+                time.sleep(0.01)
+                self.balance -= amount
+                return True
+            return False
 
 
 def run(method_name: str) -> None:
@@ -43,9 +52,13 @@ def run(method_name: str) -> None:
         if getattr(account, method_name)(100):
             success.append(name)
 
-    threads = [threading.Thread(target=customer, args=(f"고객{i}",)) for i in range(1, 6)]
-    for t in threads: t.start()
-    for t in threads: t.join()
+    threads = [
+        threading.Thread(target=customer, args=(f"고객{i}",)) for i in range(1, 6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     print(f"  출금 성공: {len(success)}명 {success}")
     print(f"  최종 잔액: {account.balance}원\n")
 
@@ -60,15 +73,19 @@ run("withdraw_safe")
 counter = 0
 counter_lock = threading.Lock()
 
+
 def add_million() -> None:
     global counter
     # TODO 3: 1,000,000번 반복하며 counter += 1  (counter_lock으로 보호)
     pass
 
+
 print("[3] counter += 1 (Lock으로 보호)")
 threads = [threading.Thread(target=add_million) for _ in range(4)]
-for t in threads: t.start()
-for t in threads: t.join()
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
 print(f"  counter = {counter:,} (기대값 4,000,000)")
 
 
